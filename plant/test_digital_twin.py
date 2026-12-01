@@ -107,3 +107,36 @@ def test_processa_json_non_stringa(): #Se il twin riceve un json che non è una 
 def test_json_annidato_profondo(): #Se si prova a mandare un json annidato, il twin non crasha, manda ERROR
     twin = SmartGridTwin()
     assert twin.processa_json('[' * 100000)["status"] == "ERROR"
+
+
+def test_target_maiuscolo(): #Il proxy manda il target in MAIUSCOLO: il twin deve accettarlo
+    twin = SmartGridTwin()  
+    risposta = twin.esegui_comando(
+        {"target": "OSPEDALE", "azione": "TRIP_BREAKER", "valore": "1"}
+    )
+    assert risposta["status"] == "SUCCESS"
+    
+
+def test_valore_float_intero(): #Il proxy manda il valore come float (1.0): deve diventare "1"
+    twin = SmartGridTwin()
+    risposta = twin.esegui_comando(
+        {"target": "sottostazione_nord", "azione": "TRIP_BREAKER", "valore": 1.0}
+    )
+    assert risposta["status"] == "SUCCESS"
+    assert risposta["stato_nodi"]["sottostazione_nord"] == "APERTO"
+
+def test_valore_float_non_intero():
+    twin = SmartGridTwin()
+    risposta = twin.esegui_comando(
+        {"target": "sottostazione_nord", "azione": "TRIP_BREAKER", "valore": 0.5}
+    )
+    assert risposta["status"] == "ERROR"
+    assert risposta["codice_errore"] == "VALORE_NON_VALIDO"
+
+def test_valore_bool_rifiutato():
+    twin = SmartGridTwin()
+    risposta = twin.esegui_comando(
+        {"target": "sottostazione_nord", "azione": "TRIP_BREAKER", "valore": True}
+    )
+    assert risposta["status"] == "ERROR"
+    assert risposta["codice_errore"] == "CAMPO_MANCANTE"

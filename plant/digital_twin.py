@@ -57,10 +57,28 @@ class SmartGridTwin:
         except nx.NodeNotFound: #se l'ospedale o la centrale sono isolati, non sono presenti nel sottografo, quindi è normale che nonn esista un percorso che colleghi centrale e ospedale
             return False
 
-    def esegui_comando(self, cmd):
+    def normalizza_proxy(self, cmd): #Il twin riceve ciò che arriva dal proxy e lo normalizza secondo i suoi parametri
+        
         target = cmd.get("target")
         azione = cmd.get("azione")
         valore = cmd.get("valore")
+
+        if isinstance(target, str): 
+            target = target.strip().lower() #MAIUSCOLO -> minuscolo, rimuove spazi
+
+        #Trasforma valore in stringa (esclude bool, considerato integer)
+        if not isinstance(valore, bool):
+            if isinstance(valore, float) and valore.is_integer(): #Float a parte decimale 0 -> int
+                valore = int(valore)
+            if isinstance(valore, (int, float)): #Qualsiasi int -> stringa
+                valore = str(valore)
+
+        # Restituisco i tre campi insieme (una tupla)
+        return target, azione, valore
+
+    def esegui_comando(self, cmd):
+        target, azione, valore = self.normalizza_proxy(cmd)
+
         if not isinstance(target, str) or not isinstance(azione, str) or not isinstance(valore, str):
             return {"status": "ERROR", "codice_errore": "CAMPO_MANCANTE"}
         if azione not in AZIONI:
@@ -69,9 +87,15 @@ class SmartGridTwin:
             return {"status": "ERROR", "codice_errore": "VALORE_NON_VALIDO"}
         if target not in self.grid.nodes:
             return {"status": "ERROR", "codice_errore": "NODO_INESISTENTE"}
-        with self.lock:  # Acquisizione del lock per garantire thread safety: garantisce che un solo thread alla volta possa modificare lo stato dei nodi
+
+        # Il lock garantisce che un solo thread alla volta modifichi lo stato
+        with self.lock:
             self.grid.nodes[target]["stato"] = VALORI_BREAKER[valore]
-            return {"status": "SUCCESS", "ospedale_alimentato": self.ospedale_alimentato(), "stato_nodi": self.stato_nodi()}
+            return {
+                "status": "SUCCESS",
+                "ospedale_alimentato": self.ospedale_alimentato(),
+                "stato_nodi": self.stato_nodi(),
+            }
     
     def processa_json(self, testo):
         try:
