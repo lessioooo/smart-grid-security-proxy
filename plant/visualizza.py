@@ -2,67 +2,78 @@ import matplotlib.pyplot as plt
 import networkx as nx
 from digital_twin import SmartGridTwin
 
-def visualizza_topologia(grid):
-    """Genera un plot visivo pulito ed elegante del grafo"""
-    plt.figure(figsize=(11, 5), facecolor='white')
-    
-    # Coordinate geometriche simmetriche
-    posizioni = {
-        "centrale": (0, 1), 
-        "sottostazione_nord": (1, 2),
-        "sottostazione_sud": (1, 0),
-        "cabina_residenziale": (2, 2),
-        "cabina_scolastica": (2, 0),cabina_commerciale, cabina_sportiva
-        "Ospedale": (3, 1)
-    }
-    
-    # Palette di colori moderna e professionale
-    colori_nodi = []
-    for nodo, dati in grid.nodes(data=True):
-        if dati["tipo"] == "sorgente":
-            colori_nodi.append("#2ecc71")  # Verde brillante
-        elif dati["tipo"] == "critico":
-            colori_nodi.append("#e74c3c")  # Rosso allarme
-        else:
-            colori_nodi.append("#3498db")  # Blu tecnico
-            
-    # Disegno dei componenti con stili curati
-    nx.draw_networkx_nodes(
-        grid, pos=posizioni, 
-        node_color=colori_nodi, 
-        node_size=3200, 
-        edgecolors="black", 
-        linewidths=1.5
-    )
-    
-    nx.draw_networkx_edges(
-        grid, pos=posizioni, 
-        edge_color="#7f8c8d", 
-        width=2, 
-        arrows=True, 
-        arrowsize=18,
-        arrowstyle="-|>"
-    )
-    
-    # Etichette con testo bianco in grassetto per massima leggibilità
-    nx.draw_networkx_labels(
-        grid, pos=posizioni, 
-        font_size=10, 
-        font_weight="bold", 
-        font_color="white"
-    )
-    
-    plt.title("Digital Twin - Smart Grid Topology", fontsize=14, fontweight="bold", pad=15)
-    plt.axis("off")  # Nasconde gli assi numerici per un look pulito
-    plt.tight_layout()
-    
-    # Salvataggio e visualizzazione
-    plt.savefig("topologia_grid.png", dpi=300, bbox_inches="tight")
-    print("\n[EXPORT] Immagine grafica pulita salvata come 'topologia_grid.png'.")
-    plt.show()
-        # Generazione e visualizzazione del grafico pulito
-    visualizza_topologia(rete)
 
-    if __name__ == "__main__":
+def visualizza_topologia(grid, output_path="topologia_grid.png"):
+    """Genera e salva un plot visivo della topologia della Smart Grid (8 nodi, 8 archi)."""
+    plt.figure(figsize=(14, 7), facecolor="white")
+
+    # Disposizione su 4 colonne: sorgente -> sottostazioni -> cabine -> ospedale
+    posizioni = {
+        "centrale": (0.0, 2.0),
+        "sottostazione_nord": (1.2, 3.2),
+        "sottostazione_sud": (1.2, 0.8),
+        "cabina_residenziale": (2.5, 4.0),
+        "cabina_scolastica": (2.5, 2.6),
+        "cabina_commerciale": (2.5, 1.4),
+        "cabina_sportiva": (2.5, 0.0),
+        "ospedale": (3.8, 2.0),
+    }
+
+    colori_nodi = []
+    for _, dati in grid.nodes(data=True):
+        tipo = dati.get("tipo")
+        if tipo == "sorgente":
+            colori_nodi.append("#2ecc71")  # Verde: centrale
+        elif tipo == "critico":
+            colori_nodi.append("#e74c3c")  # Rosso: ospedale
+        elif tipo == "transito":
+            colori_nodi.append("#2980b9")  # Blu scuro: sottostazioni
+        else:
+            colori_nodi.append("#5dade2")  # Azzurro: cabine di carico
+
+    nx.draw_networkx_nodes(
+        grid,
+        pos=posizioni,
+        node_color=colori_nodi,
+        node_size=3400,
+        edgecolors="black",
+        linewidths=1.5,
+    )
+
+    nx.draw_networkx_edges(
+        grid,
+        pos=posizioni,
+        edge_color="#7f8c8d",
+        width=2.0,
+        arrows=True,
+        arrowsize=18,
+        arrowstyle="-|>",
+        min_source_margin=22,
+        min_target_margin=22,
+    )
+
+    nx.draw_networkx_labels(
+        grid,
+        pos=posizioni,
+        font_size=8,
+        font_weight="bold",
+        font_color="white",
+    )
+
+    plt.title(
+        "Digital Twin - Topologia Smart Grid (8 nodi)",
+        fontsize=14,
+        fontweight="bold",
+        pad=15,
+    )
+    plt.axis("off")
+    plt.tight_layout()
+
+    plt.savefig(output_path, dpi=300, bbox_inches="tight")
+    print(f"\n[EXPORT] Immagine salvata come '{output_path}'.")
+    plt.show()
+
+
+if __name__ == "__main__":
     twin = SmartGridTwin()
     visualizza_topologia(twin.grid)
