@@ -4,17 +4,21 @@ import requests
 import hmac
 import hashlib
 import os
-from os import load_dotenv
-load_dotenv()  # Carica le variabili d'ambiente dal file .env
+from dotenv import load_dotenv 
+
+load_dotenv()
+
 IP_BANNATI = set()
 FIRME_MALEVOLE = [] 
 ULTIMI_SEQ_VISTI = {} 
+
 REGOLE_ELETTRICHE = {
     "SET_FREQUENCY": (49.5, 50.5),
     "SET_VOLTAGE": (18000, 22000),
     "SET_ACTIVE_POWER": (0, 500),
     "TRIP_BREAKER": (0, 1)
 }
+
 # Dizionario delle zone intoccabili basato sulla topologia a 9 nodi
 REGOLE_TOPOLOGICHE = {
     "ospedale": ["TRIP_BREAKER", "SHUTDOWN", "OFF", "DISCONNECT"],
@@ -24,6 +28,7 @@ REGOLE_TOPOLOGICHE = {
     # Le cabine residenziali, scolastiche, commerciali e sportive 
     # non sono qui perché possono subire distacchi legittimi.
 }
+
 MAPPA_CHIAVI = {
     "ospedale": "CHIAVE_OSPEDALE_NORD",
     "centrale": "CHIAVE_CENTRALE",
@@ -39,7 +44,7 @@ MAPPA_CHIAVI = {
 la seguente funzione implementa l'autenticazione dei pacchetti SCADA tramite firme HMAC.
 come funziona:
 1. il mittente firma il pacchetto con una pre-shared key univoca caricata dal file .env.
-2. il pacchetto deve contenere un 'timestamp'. se il pacchetto ha più di 5 secondi di ritardo, viene scartato (difesa base contro replay attack  ritardati).
+2. il pacchetto deve contenere un 'timestamp'. se il pacchetto ha più di 5 secondi di ritardo, viene scartato (difesa base contro replay attack ritardati).
 3. ogni nodo deve incrementare un contatore 'seq' ad ogni invio. Il NIDS memorizza l'ultimo 'seq' valido. Se riceve un 'seq' minore o uguale, significa che un attaccante sta reinviando un pacchetto valido 
    catturato in precedenza. Il pacchetto viene droppato.
 """
@@ -48,10 +53,12 @@ def is_pacchetto_autentico(json_data):
     seq = json_data.get("seq")
     timestamp = json_data.get("timestamp")
     azione = json_data.get("azione")
-    valore = json_data.get("valore")
     target = json_data.get("target")
-    ip = json_data.get("ip_simulato")
     firma_ricevuta = json_data.get("firma")
+    
+    # FIX: Cast forzato a stringa per evitare crash se mandano liste o dizionari nel json
+    valore = str(json_data.get("valore", "0")) 
+    
     if not mittente:
         return False, "Pacchetto malformato: mittente assente"
     if mittente not in MAPPA_CHIAVI:
@@ -72,7 +79,7 @@ def is_pacchetto_autentico(json_data):
     try:
         timestamp_float = float(timestamp)
         seq_int = int(seq)
-    except ValueError:
+    except (ValueError, TypeError):
         return False, "Pacchetto malformato: seq o timestamp non numerici"
 
     if abs(time.time() - timestamp_float) > 5.0:  # 5 secondi di tolleranza
@@ -81,7 +88,7 @@ def is_pacchetto_autentico(json_data):
     if not firma_ricevuta:
         return False, "Pacchetto malformato: firma HMAC assente"
 
-    stringa_da_verificare = f"{mittente}|{seq}|{timestamp}|{azione}|{valore}|{target}|{ip}"
+    stringa_da_verificare = f"{mittente}|{seq}|{timestamp}|{azione}|{valore}|{target}"
     messaggio_bytes = stringa_da_verificare.encode('utf-8')
     hash_calcolato = hmac.new(chiave_bytes, messaggio_bytes, hashlib.sha256).hexdigest()
     
@@ -112,7 +119,6 @@ def is_azione_bannata(azione, target):
             
     return False
 
-
 def refresh_banned_ips(): # funzione che aggiorna la lista di IP bannati da Emerging Threats ogni 24 ore
     while True:
         try:
@@ -130,7 +136,6 @@ def refresh_banned_ips(): # funzione che aggiorna la lista di IP bannati da Emer
 
         time.sleep(86400)
     
-  # Aggiorna ogni 24 ore
 def is_ip_banned(ip): # controlla se l'IP è bannato
     return ip in IP_BANNATI
 
@@ -162,7 +167,6 @@ def load_dinamic_signatures(): # funzione che carica le firme malevole da fonti 
         except Exception as e:
             print(f"[!] Errore durante il caricamento delle firme da {nome_file}: {e}")
 
-
     if not FIRME_MALEVOLE:
         print("[!] Tutte le connessioni fallite. Attivazione firme di fallback hardcodate.")
         FIRME_MALEVOLE.extend(["DROP TABLE", "SELECT", "UNION", "1=1", "; rm -rf", "/etc/passwd"])
@@ -181,13 +185,12 @@ def valida_regola_fisica(azione, valore): # controlla se il valore è compreso t
 
     minimo, massimo = limit_consentiti # estrapola i valori minimi e massimi della tupla
 
-    try: # messa in sicurezza del tipo di dato
-        valore_numerico = float(valore) # se l'attaccante ha mandato un intero o una stringa numerica, funziona.
-    except ValueError:
+    try: 
+        valore_numerico = float(valore) 
+    except (ValueError, TypeError): # FIX: Aggiunto TypeError se passano array o dict 
         return False  # il valore non è un numero
 
     if minimo <= valore_numerico <= massimo: # se il valore è compreso tra i limiti consentiti
         return True # tutto ok
     else:
         return False  # valore anomalo
-
