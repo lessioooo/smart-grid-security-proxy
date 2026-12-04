@@ -16,7 +16,7 @@ PORT = 5000
 
 # Messaggio valido secondo le REGOLE_ELETTRICHE del proxy
 # (SET_VOLTAGE accetta un valore tra 18000 e 22000)
-MESSAGGIO = {"mittente": "tester", "target": "nodo1", "azione": "SET_VOLTAGE", "valore": "20000"}
+MESSAGGIO = {"mittente": "cabina_residenziale", "target": "nodo1", "azione": "SET_VOLTAGE", "valore": "20000"}
 DATI = (json.dumps(MESSAGGIO) + "\n").encode("utf-8")
 
 # Impostazioni del test: cambia questi due numeri per variare il carico

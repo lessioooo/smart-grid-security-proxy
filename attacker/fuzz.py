@@ -52,37 +52,37 @@ def costruisci_casi():
     casi = []
 
     # 1. JSON completamente rotto (sintassi non valida)
-    casi.append(("JSON con sintassi rotta", b'{"mittente": "tester", "target":' ))
+    casi.append(("JSON con sintassi rotta", b'{"mittente": "cabina_residenziale", "target":' ))
 
     # 2. JSON valido ma vuoto
     casi.append(("JSON vuoto", b'{}\n'))
 
     # 3. Campi mancanti (manca "azione" e "valore")
-    casi.append(("Campi mancanti", json.dumps({"mittente": "tester", "target": "nodo1"}).encode("utf-8") + b"\n"))
+    casi.append(("Campi mancanti", json.dumps({"mittente": "cabina_residenziale", "target": "nodo1"}).encode("utf-8") + b"\n"))
 
     # 4. Tipi sbagliati (valore come numero invece che stringa, target come lista)
     casi.append(("Tipi di dato sbagliati", json.dumps(
-        {"mittente": "tester", "target": ["nodo1", "nodo2"], "azione": "SET_VOLTAGE", "valore": 20000}
+        {"mittente": "cabina_residenziale", "target": ["nodo1", "nodo2"], "azione": "SET_VOLTAGE", "valore": 20000}
     ).encode("utf-8") + b"\n"))
 
     # 5. Valore numerico fuori da ogni scala plausibile
     casi.append(("Valore enorme", json.dumps(
-        {"mittente": "tester", "target": "nodo1", "azione": "SET_VOLTAGE", "valore": "99999999999999999999"}
+        {"mittente": "cabina_residenziale", "target": "nodo1", "azione": "SET_VOLTAGE", "valore": "99999999999999999999"}
     ).encode("utf-8") + b"\n"))
 
     # 6. Valore negativo
     casi.append(("Valore negativo", json.dumps(
-        {"mittente": "tester", "target": "nodo1", "azione": "SET_VOLTAGE", "valore": "-5000"}
+        {"mittente": "cabina_residenziale", "target": "nodo1", "azione": "SET_VOLTAGE", "valore": "-5000"}
     ).encode("utf-8") + b"\n"))
 
     # 7. Stringa non numerica dove ci si aspetta un numero
     casi.append(("Valore non numerico", json.dumps(
-        {"mittente": "tester", "target": "nodo1", "azione": "SET_VOLTAGE", "valore": "abcde"}
+        {"mittente": "cabina_residenziale", "target": "nodo1", "azione": "SET_VOLTAGE", "valore": "abcde"}
     ).encode("utf-8") + b"\n"))
 
     # 8. Azione sconosciuta
     casi.append(("Azione inesistente", json.dumps(
-        {"mittente": "tester", "target": "nodo1", "azione": "AZIONE_INVENTATA", "valore": "10"}
+        {"mittente": "cabina_residenziale", "target": "nodo1", "azione": "AZIONE_INVENTATA", "valore": "10"}
     ).encode("utf-8") + b"\n"))
 
     # 9. Stringa lunghissima (buffer / limiti di lettura)
@@ -102,14 +102,14 @@ def costruisci_casi():
     casi.append(("Pacchetto vuoto", b""))
 
     # 13. JSON valido ma non è un oggetto (è una lista)
-    casi.append(("JSON che è una lista, non un oggetto", b'["mittente", "tester"]\n'))
+    casi.append(("JSON che è una lista, non un oggetto", b'["mittente", "cabina_residenziale"]\n'))
 
     # 14. Numero mandato al posto di un oggetto JSON
     casi.append(("JSON che è solo un numero", b'12345\n'))
 
     # 15. Messaggio senza terminatore \n
     casi.append(("Senza terminatore newline", json.dumps(
-        {"mittente": "tester", "target": "nodo1", "azione": "SET_VOLTAGE", "valore": "20000"}
+        {"mittente": "cabina_residenziale", "target": "nodo1", "azione": "SET_VOLTAGE", "valore": "20000"}
     ).encode("utf-8")))  # niente \n finale
 
     return casi
