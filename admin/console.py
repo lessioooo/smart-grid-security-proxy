@@ -1,12 +1,26 @@
+import hashlib
+import hmac
 import json
+import os
 import socket
+import time
 
-IP_ADMIN = "192.168.1.10"
+from dotenv import load_dotenv
+
+load_dotenv()
+
+MITTENTE = "centrale"
+CHIAVE = os.getenv("CHIAVE_CENTRALE")
 # Comandi disponibili nel menu.
-# Bisogna sostituire i valori di "target" con i nomi veri usati dal plant e dal proxy.
 COMANDI = {
-    "1": {"descrizione": "Apri interruttore",  "target": "breaker_1", "azione": "open",  "valore": "0"},
-    "2": {"descrizione": "Chiudi interruttore", "target": "breaker_1", "azione": "close", "valore": "1"},
+    "1": {"descrizione": "Frequenza centrale a 50 Hz",
+          "target": "centrale", "azione": "SET_FREQUENCY", "valore": "50"},
+    "2": {"descrizione": "Potenza sottostazione nord a 300",
+          "target": "sottostazione_nord", "azione": "SET_ACTIVE_POWER", "valore": "300"},
+    "3": {"descrizione": "Trip interruttore cabina residenziale",
+          "target": "cabina_residenziale", "azione": "TRIP_BREAKER", "valore": "1"},
+    "4": {"descrizione": "[TEST] Trip interruttore OSPEDALE (deve essere bloccato)",
+          "target": "ospedale", "azione": "TRIP_BREAKER", "valore": "1"},
 }
 
 
@@ -17,15 +31,25 @@ def mostra_menu():
     print("0. Esci")
 
 
+def firma_comando(comando, chiave):
+    stringa = (f"{comando['mittente']}|{comando['seq']}|{comando['timestamp']}|"
+               f"{comando['azione']}|{comando['valore']}|{comando['target']}")
+    return hmac.new(chiave.encode("utf-8"), stringa.encode("utf-8"),
+                    hashlib.sha256).hexdigest()
+
+
 def costruisci_comando(scelta):
     voce = COMANDI[scelta]
-    return {
-        "mittente": "admin",
+    comando = {
+        "mittente": MITTENTE,
         "target": voce["target"],
         "azione": voce["azione"],
         "valore": voce["valore"],
-        "ip_simulato": IP_ADMIN,
+        "timestamp": int(time.time()),
+        "seq": int(time.time() * 1000),
     }
+    comando["firma"] = firma_comando(comando, CHIAVE)
+    return comando
 
 
 def invia_comando(comando, host="127.0.0.1", porta=5000):
@@ -41,6 +65,9 @@ def invia_comando(comando, host="127.0.0.1", porta=5000):
 
 
 def main():
+    if not CHIAVE:
+        print("ERRORE: CHIAVE_CENTRALE non trovata nel file .env")
+        return
     while True:
         mostra_menu()
         scelta = input("Scelta: ").strip()
