@@ -1,6 +1,7 @@
 import json
 import socket
 
+IP_ADMIN = "192.168.1.10"
 # Comandi disponibili nel menu.
 # Bisogna sostituire i valori di "target" con i nomi veri usati dal plant e dal proxy.
 COMANDI = {
@@ -23,6 +24,7 @@ def costruisci_comando(scelta):
         "target": voce["target"],
         "azione": voce["azione"],
         "valore": voce["valore"],
+        "ip_simulato": IP_ADMIN,
     }
 
 
