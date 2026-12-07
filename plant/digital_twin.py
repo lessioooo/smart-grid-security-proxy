@@ -3,12 +3,18 @@ import json
 import socket
 import threading
 import os
+import math
 
 CHIUSO = "CHIUSO"
 APERTO = "APERTO"
 
 TRIP_BREAKER = "TRIP_BREAKER"
-AZIONI = {TRIP_BREAKER}
+AZIONI = {"TRIP_BREAKER", "SET_FREQUENCY", "SET_VOLTAGE", "SET_ACTIVE_POWER"}
+LIMITI_PARAMETRI = {
+    "SET_FREQUENCY": (49.5, 50.5),
+    "SET_VOLTAGE": (18000, 22000),
+    "SET_ACTIVE_POWER": (0, 500),
+}
 VALORI_BREAKER = {"0": CHIUSO, "1": APERTO}
 
 HOST = "0.0.0.0"
@@ -83,14 +89,37 @@ class SmartGridTwin:
             return {"status": "ERROR", "codice_errore": "CAMPO_MANCANTE"}
         if azione not in AZIONI:
             return {"status": "ERROR", "codice_errore": "AZIONE_SCONOSCIUTA"}
-        if valore not in VALORI_BREAKER:
-            return {"status": "ERROR", "codice_errore": "VALORE_NON_VALIDO"}
+        if azione == "TRIP_BREAKER":
+            # Interruttore: il valore deve essere "0" o "1"
+            if valore not in VALORI_BREAKER:
+                return {"status": "ERROR", "codice_errore": "VALORE_NON_VALIDO"}
+        else:
+            # Azione numerica: il valore arriva come stringa, lo converto in numero
+            try:
+                numero = float(valore)
+            except ValueError:
+                return {"status": "ERROR", "codice_errore": "VALORE_NON_VALIDO"}
+            # float() accetta anche "nan" e "inf": li escludo
+            if not math.isfinite(numero):
+                return {"status": "ERROR", "codice_errore": "VALORE_NON_VALIDO"}
+            # Controllo che il numero sia dentro i limiti dell'azione
+            minimo, massimo = LIMITI_PARAMETRI[azione]
+            if not (minimo <= numero <= massimo):
+                return {"status": "ERROR", "codice_errore": "VALORE_FUORI_RANGE"}
         if target not in self.grid.nodes:
             return {"status": "ERROR", "codice_errore": "NODO_INESISTENTE"}
 
-        # Il lock garantisce che un solo thread alla volta modifichi lo stato
+                # Il lock garantisce che un solo thread alla volta modifichi lo stato
         with self.lock:
-            self.grid.nodes[target]["stato"] = VALORI_BREAKER[valore]
+            if azione == "TRIP_BREAKER":
+                # Apro o chiudo l'interruttore: e' sempre permesso
+                self.grid.nodes[target]["stato"] = VALORI_BREAKER[valore]
+            else:
+                # Un nodo APERTO e' scollegato: non accetta parametri elettrici
+                if self.grid.nodes[target]["stato"] == VALORI_BREAKER["1"]:
+                    return {"status": "ERROR", "codice_errore": "NODO_SCOLLEGATO"}
+                # Salvo il numero come attributo del nodo (es. "SET_VOLTAGE": 20000.0)
+                self.grid.nodes[target][azione] = numero
             return {
                 "status": "SUCCESS",
                 "ospedale_alimentato": self.ospedale_alimentato(),

@@ -1,3 +1,5 @@
+from math import nan
+
 from digital_twin import SmartGridTwin
 
 def comando(target, azione="TRIP_BREAKER", valore="1"): #Dizionario che il proxy invia al digital twin
@@ -140,3 +142,53 @@ def test_valore_bool_rifiutato():
     )
     assert risposta["status"] == "ERROR"
     assert risposta["codice_errore"] == "CAMPO_MANCANTE"
+
+#--------TEST DEI SET*---------
+
+def test_set_frequency_valido():
+    twin = SmartGridTwin()
+    risposta = twin.esegui_comando(comando("centrale", "SET_FREQUENCY", 50.2))
+    assert risposta["status"] == "SUCCESS"
+    assert twin.grid.nodes["centrale"]["SET_FREQUENCY"] == 50.2
+
+def test_set_frequency_fuori_range():
+    twin = SmartGridTwin()
+    risposta = twin.esegui_comando(
+        {"target": "sottostazione_nord", "azione": "SET_FREQUENCY", "valore": 51}
+    )
+    assert risposta["status"] == "ERROR"
+    assert risposta["codice_errore"] == "VALORE_FUORI_RANGE"
+
+def test_set_voltage_fuori_range():
+    twin = SmartGridTwin()
+    risposta = twin.esegui_comando(
+        {"target": "sottostazione_nord", "azione": "SET_VOLTAGE", "valore": 17000}
+    )
+    assert risposta["status"] == "ERROR"
+    assert risposta["codice_errore"] == "VALORE_FUORI_RANGE"
+
+def test_set_voltage_non_valido():
+    twin = SmartGridTwin()
+    risposta = twin.esegui_comando(
+        {"target": "sottostazione_nord", "azione": "SET_VOLTAGE", "valore": "nan"}
+    )
+    assert risposta["status"] == "ERROR"
+    assert risposta["codice_errore"] == "VALORE_NON_VALIDO"
+
+def test_set_active_power_fuori_range():
+    twin = SmartGridTwin()
+    risposta = twin.esegui_comando(
+        {"target": "sottostazione_nord", "azione": "SET_ACTIVE_POWER", "valore": 600}
+    )
+    assert risposta["status"] == "ERROR"
+    assert risposta["codice_errore"] == "VALORE_FUORI_RANGE"
+
+def test_set_voltage_nodo_scollegato():
+    twin = SmartGridTwin()
+    twin.esegui_comando(comando("sottostazione_nord", "TRIP_BREAKER", "1"))  # Scollego il nodo
+    risposta = twin.esegui_comando(
+        {"target": "sottostazione_nord", "azione": "SET_VOLTAGE", "valore": 20000}
+    )
+    assert risposta["status"] == "ERROR"
+    assert risposta["codice_errore"] == "NODO_SCOLLEGATO"
+
