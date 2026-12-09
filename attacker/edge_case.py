@@ -22,12 +22,12 @@ valido in sé: una firma non valida DEVE essere rifiutata.
 import socket
 import json
 import time
+from firma import costruisci_messaggio, prossimo_seq, timestamp_attuale
 
 HOST = "127.0.0.1"
 PORT = 5000
 
-MITTENTE = "cabina_residenziale"   # <-- il mittente che ti ha dato il tuo amico
-FIRMA_PLACEHOLDER = "firmaProva"    # firma finta: senza la chiave non possiamo farne una vera
+MITTENTE = "cabina_residenziale"   # <-- deve essere una chiave di MAPPA_CHIAVI in firma_utils.py
 
 RANGE = {
     "SET_FREQUENCY": (49.5, 50.5),
@@ -35,31 +35,6 @@ RANGE = {
     "SET_ACTIVE_POWER": (0, 500),
     "TRIP_BREAKER": (0, 1),
 }
-
-_contatore_seq = 0
-
-
-def prossimo_seq():
-    global _contatore_seq
-    _contatore_seq += 1
-    return _contatore_seq
-
-
-def timestamp_attuale():
-    """Timestamp attuale nello stesso formato dell'esempio: stringa con un decimale."""
-    return str(round(time.time(), 1))
-
-
-def costruisci_messaggio(target, azione, valore, seq=None, timestamp=None, firma=None):
-    return {
-        "mittente": MITTENTE,
-        "target": target,
-        "azione": azione,
-        "valore": str(valore),
-        "timestamp": timestamp if timestamp is not None else timestamp_attuale(),
-        "seq": seq if seq is not None else prossimo_seq(),
-        "firma": firma if firma is not None else FIRMA_PLACEHOLDER,
-    }
 
 
 def invia(messaggio, timeout=3):
@@ -90,21 +65,40 @@ def stampa_esito(etichetta, risposta):
 
 
 # ======================================================================
-# PARTE 0: la firma viene verificata davvero?
+# PARTE 0: controllo di sanita'. Una firma palesemente sbagliata deve
+# essere SEMPRE respinta, e una firma calcolata correttamente deve
+# essere accettata (se il resto del messaggio e' valido). Verifichiamo
+# entrambe le cose prima di fidarci del resto dei test.
 # ======================================================================
 
-def test_firma():
-    print("--- PARTE 0: verifica se la firma placeholder viene controllata ---")
-    r = invia(costruisci_messaggio("nodo1", "SET_VOLTAGE", 20000))
-    stampa_esito(f"Messaggio con firma finta ('{FIRMA_PLACEHOLDER}')", r)
+def test_sanita_firma():
+    print("--- PARTE 0: sanity check sulla firma ---")
+
+    msg_sbagliato = costruisci_messaggio(
+        MITTENTE, target="nodo1", azione="SET_VOLTAGE", valore="20000",
+        firma_forzata="firmaSbagliataApposta",
+    )
+    r = invia(msg_sbagliato)
+    stampa_esito("Messaggio con firma SBAGLIATA apposta", r)
     if accettato(r):
-        print("  !! ATTENZIONE: una firma chiaramente finta e' stata accettata. La firma potrebbe non essere verificata.")
+        print("  !! GRAVISSIMO: una firma sbagliata e' stata accettata.")
     else:
-        print("  OK: la firma finta e' stata respinta (comportamento atteso, ma blocca anche il resto dei test).")
+        print("  OK: la firma sbagliata e' stata respinta, come deve essere.")
+
+    msg_corretto = costruisci_messaggio(
+        MITTENTE, target="nodo1", azione="SET_VOLTAGE", valore="20000",
+    )
+    r = invia(msg_corretto)
+    stampa_esito("Messaggio con firma CALCOLATA CORRETTAMENTE", r)
+    if accettato(r):
+        print("  OK: con la chiave giusta, il messaggio valido passa. Possiamo procedere con gli altri test.")
+    else:
+        print("  !! PROBLEMA: anche con la firma corretta il messaggio e' bloccato.")
+        print("     Controlla che MITTENTE combaci con la chiave nel .env, e che l'orologio del PC sia sincronizzato.")
 
 
 # ======================================================================
-# PARTE 1: valori ESATTAMENTE al limite di ogni range
+# PARTE 1: valori ESATTAMENTE al limite di ogni range (ora con firma valida)
 # ======================================================================
 
 def test_confini():
@@ -118,39 +112,42 @@ def test_confini():
             ("appena sopra il massimo", massimo + passo),
         ]
         for descrizione, valore in casi:
-            messaggio = costruisci_messaggio("nodo1", azione, valore)
+            messaggio = costruisci_messaggio(MITTENTE, target="nodo1", azione=azione, valore=str(valore))
             risposta = invia(messaggio)
             stampa_esito(f"{azione} - {descrizione} (valore={valore})", risposta)
 
 
 # ======================================================================
-# PARTE 2: sequenze logicamente sospette
+# PARTE 2: sequenze logicamente sospette (ora con firma valida)
 # ======================================================================
 
 def test_sequenze():
     print("\n--- PARTE 2: sequenze logiche sospette ---")
 
     print("Caso A: TRIP_BREAKER=1 seguito da SET_VOLTAGE sullo stesso nodo")
-    r1 = invia(costruisci_messaggio("nodo1", "TRIP_BREAKER", 1))
+    r1 = invia(costruisci_messaggio(MITTENTE, target="nodo1", azione="TRIP_BREAKER", valore="1"))
     stampa_esito("1) Apro interruttore nodo1", r1)
-    r2 = invia(costruisci_messaggio("nodo1", "SET_VOLTAGE", 20000))
+    r2 = invia(costruisci_messaggio(MITTENTE, target="nodo1", azione="SET_VOLTAGE", valore="20000"))
     stampa_esito("2) Imposto tensione su nodo1 scollegato", r2)
 
     print("\nCaso B: flapping dell'interruttore (apri/chiudi x6 di fila)")
     for i in range(6):
-        valore = 1 if i % 2 == 0 else 0
-        r = invia(costruisci_messaggio("nodo1", "TRIP_BREAKER", valore))
+        valore = "1" if i % 2 == 0 else "0"
+        r = invia(costruisci_messaggio(MITTENTE, target="nodo1", azione="TRIP_BREAKER", valore=valore))
         stampa_esito(f"giro {i+1}: TRIP_BREAKER={valore}", r)
 
     print("\nCaso C: stesso valore ripetuto 5 volte (seq/timestamp diversi ogni volta, come sarebbe normale)")
     for i in range(5):
-        r = invia(costruisci_messaggio("nodo1", "SET_FREQUENCY", 50.0))
+        r = invia(costruisci_messaggio(MITTENTE, target="nodo1", azione="SET_FREQUENCY", valore="50.0"))
         stampa_esito(f"ripetizione {i+1}: SET_FREQUENCY=50.0", r)
 
     print("\nCaso D: REPLAY ATTACK - rimando ESATTAMENTE lo stesso messaggio (stesso seq/timestamp/firma) due volte")
     seq_fisso = prossimo_seq()
     ts_fisso = timestamp_attuale()
-    messaggio_replay = costruisci_messaggio("nodo1", "SET_VOLTAGE", 20000, seq=seq_fisso, timestamp=ts_fisso)
+    messaggio_replay = costruisci_messaggio(
+        MITTENTE, target="nodo1", azione="SET_VOLTAGE", valore="20000",
+        seq=seq_fisso, timestamp=ts_fisso,
+    )
     r1 = invia(messaggio_replay)
     stampa_esito("1) Primo invio del messaggio", r1)
     r2 = invia(messaggio_replay)  # stesso identico messaggio, rimandato tale e quale
@@ -160,12 +157,12 @@ def test_sequenze():
     elif accettato(r1) and not accettato(r2):
         print("  OK: il secondo invio (replay) e' stato bloccato correttamente.")
     else:
-        print("  Non conclusivo: anche il primo invio e' stato bloccato (probabilmente per via della firma finta).")
+        print("  Non conclusivo: anche il primo invio e' stato bloccato.")
 
 
 def main():
     print(f"[*] Mittente usato per questo test: {MITTENTE}\n")
-    test_firma()
+    test_sanita_firma()
     test_confini()
     test_sequenze()
     print("\n===== FINE EDGE-CASE LOGIC TEST =====")
