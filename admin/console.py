@@ -21,6 +21,8 @@ COMANDI = {
           "target": "cabina_residenziale", "azione": "TRIP_BREAKER", "valore": "1"},
     "4": {"descrizione": "[TEST] Trip interruttore OSPEDALE (deve essere bloccato)",
           "target": "ospedale", "azione": "TRIP_BREAKER", "valore": "1"},
+    "5": {"descrizione": "Ricollega cabina residenziale",
+          "target": "cabina_residenziale", "azione": "TRIP_BREAKER", "valore": "0"},
 }
 
 
