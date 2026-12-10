@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <title>SCADA NIDS Dashboard</title>
+  <style>
+    body { font-family: sans-serif; margin: 2rem; background: #f4f4f4; color: #222; }
+    h1 { margin-bottom: 0.2rem; }
+    #stato { color: #666; margin-bottom: 1rem; }
+    table { border-collapse: collapse; width: 100%; background: white; }
+    th, td { padding: 8px 12px; border: 1px solid #ddd; text-align: left; }
+    th { background: #333; color: white; }
+    tr:nth-child(even) { background: #fafafa; }
+  </style>
+</head>
+<body>
+  <h1>NIDS - Allarmi</h1>
+  <div id="stato">Caricamento...</div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th><th>Orario</th><th>IP sorgente</th>
+        <th>Target</th><th>Azione</th><th>Motivo</th>
+      </tr>
+    </thead>
+    <tbody id="corpo"></tbody>
+  </table>
+
+  <script>
+    const CAMPI = ["id", "timestamp", "ip_sorgente", "target", "azione", "motivo"];
+
+    async function aggiorna() {
+      try {
+        const risposta = await fetch("/api/allarmi");
+        const allarmi = await risposta.json();
+
+        const corpo = document.getElementById("corpo");
+        corpo.innerHTML = "";
+
+        for (const allarme of allarmi) {
+          const riga = document.createElement("tr");
+          for (const campo of CAMPI) {
+            const cella = document.createElement("td");
+            cella.textContent = allarme[campo];
+            riga.appendChild(cella);
+          }
+          corpo.appendChild(riga);
+        }
+
+        document.getElementById("stato").textContent =
+          allarmi.length + " allarmi - aggiornato alle " + new Date().toLocaleTimeString();
+      } catch (errore) {
+        document.getElementById("stato").textContent = "Errore: server non raggiungibile";
+      }
+    }
+
+    aggiorna();
+    setInterval(aggiorna, 3000);
+  </script>
+</body>
+</html>
