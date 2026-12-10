@@ -1,0 +1,44 @@
+services:
+  plant:
+    build:
+      context: ./plant
+      dockerfile: Dockerfile
+    container_name: smartgrid_plant
+    restart: unless-stopped
+    environment:
+      IP_CONSENTITI: "172.28.0.10"
+    networks:
+      rete_ot:
+        ipv4_address: 172.28.0.20
+
+  proxy:
+    build:
+      context: ./core
+      dockerfile: Dockerfile
+    container_name: smartgrid_proxy
+    restart: unless-stopped
+    depends_on:
+      - plant
+    env_file:
+      - .env
+    environment:
+      PROXY_HOST: "0.0.0.0"
+      PROXY_PORT: "5000"
+      PLANT_HOST: "plant"
+      PLANT_PORT: "5001"
+    ports:
+      - "5000:5000"
+    networks:
+      rete_it: {}
+      rete_ot:
+        ipv4_address: 172.28.0.10
+
+networks:
+  rete_it:
+    driver: bridge
+  rete_ot:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24

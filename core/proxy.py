@@ -1,11 +1,17 @@
+import os
 import socket
 import threading
 import json
 import time
 from security_engine import IP_BANNATI, FIRME_MALEVOLE, REGOLE_ELETTRICHE, is_ip_banned, is_payload_malicious, valida_regola_fisica, load_dinamic_signatures, refresh_banned_ips, is_azione_bannata, is_pacchetto_autentico
 from logger import log_allarme
-HOST = '127.0.0.1'
-PORT = 5000
+
+# Configurazione rete: usa le variabili d'ambiente in Docker, altrimenti fallback locale
+HOST = os.getenv("PROXY_HOST", "127.0.0.1")
+PORT = int(os.getenv("PROXY_PORT", 5000))
+PLANT_HOST = os.getenv("PLANT_HOST", "127.0.0.1")
+PLANT_PORT = int(os.getenv("PLANT_PORT", 5001))
+
 RATE_LIMIT = 1.0 
 IP_TRACKER = {}
 
@@ -35,7 +41,7 @@ def connection_handler(client_socket, address):
         # type checking anti fuzzing: controllo che il pacchetto ricevuto sia un dizionario JSON valido
         if not isinstance(json_data, dict):
             print(f"[!] Pacchetto JSON non valido ricevuto da {ip_source}. Ignorato.")
-            log_allarme(ip_source, "N/A", "N/A", "Pacchetto JSON non valido")  # Log dell'evento di pacchetto JSON non valido
+            log_allarme(ip_source, "N/A", "N/A", "Pacchetto JSON non valido")  # Log dell'evento di pacchetto non valido
             client_socket.sendall(f"[!] ERRORE: PACCHETTO_JSON_NON_VALIDO".encode('utf-8'))
             return
         # estraggo i campi dal JSON ricevuto, con valori di default se non presenti
@@ -101,7 +107,7 @@ def connection_handler(client_socket, address):
         }
         dati_per_plant = json.dumps(dati_ridotti).encode('utf-8')
         simulatore_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM) 
-        simulatore_socket.connect((HOST, PORT + 1))
+        simulatore_socket.connect((PLANT_HOST, PLANT_PORT))
         # inoltro il JSON pulito 
         simulatore_socket.sendall(dati_per_plant)
         risposta_simulatore = simulatore_socket.recv(1024)

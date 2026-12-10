@@ -119,18 +119,26 @@ def is_azione_bannata(azione, target):
             
     return False
 
-def refresh_banned_ips(): # funzione che aggiorna la lista di IP bannati da Emerging Threats ogni 24 ore
+def refresh_banned_ips():
+    """Aggiorna la lista di IP bannati da Emerging Threats ogni 24 ore."""
     while True:
         try:
-            url = "https://rules.emergingthreats.net/fwrules/emerging-Block-IPs.txt" # usa lista di ip bannati di Emerging Threats
-            response = requests.get(url, timeout = 10)
+            url = "https://rules.emergingthreats.net/fwrules/emerging-Block-IPs.txt"
+            response = requests.get(url, timeout=10)
 
-            IP_BANNATI.clear()  # Pulisce il set prima di aggiornare
-            for riga in response.text.splitlines():
-                if riga and not riga.startswith("#"):  # Ignora righe vuote e commenti
-                    IP_BANNATI.add(riga.strip())
+            # Verifica esplicita dello status code HTTP 200 prima di aggiornare il set
+            if response.status_code == 200:
+                nuovi_ip = set()
+                for riga in response.text.splitlines():
+                    riga_pulita = riga.strip()
+                    if riga_pulita and not riga_pulita.startswith("#"):
+                        nuovi_ip.add(riga_pulita)
 
-            print (f"[*] Lista IP bannati aggiornata. Totale IP bannati: {len(IP_BANNATI)}")
+                IP_BANNATI.clear()
+                IP_BANNATI.update(nuovi_ip)
+                print(f"[*] Lista IP bannati aggiornata. Totale IP bannati: {len(IP_BANNATI)}")
+            else:
+                print(f"[!] Errore HTTP {response.status_code} durante l'aggiornamento della lista IP bannati.")
         except Exception as e:
             print(f"[!] Errore durante l'aggiornamento della lista IP bannati: {e}")
 
@@ -139,58 +147,67 @@ def refresh_banned_ips(): # funzione che aggiorna la lista di IP bannati da Emer
 def is_ip_banned(ip): # controlla se l'IP è bannato
     return ip in IP_BANNATI
 
-def load_dinamic_signatures(): # funzione che carica le firme malevole da fonti esterne
-
+def load_dinamic_signatures():  # funzione che carica le firme malevole da fonti esterne
     print("[*] Caricamento firme malevole dinamiche...")
     url_minacce = [
-        # SQL Injection (database)
-        "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Fuzzing/SQLi/Quick-SQLi.txt",
-        # Command Injection (sistemi operativi Linux/Windows)
-        "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Fuzzing/command-injection-commmon.txt",
+        # SQL Injection (database) - 'quick' con la 'q' minuscola (GitHub è case-sensitive)
+        "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Fuzzing/SQLi/quick-SQLi.txt",
+        # Command Injection (sistemi operativi Linux/Windows) - corretto 'commmon' -> 'commix'
+        "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Fuzzing/command-injection-commix.txt",
         # Local File Inclusion / Path Traversal (es. ../../ cartelle)
         "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Fuzzing/LFI/LFI-gracefulsecurity-linux.txt"
     ]
-    FIRME_MALEVOLE.clear()  
+    FIRME_MALEVOLE.clear()
 
     for url in url_minacce:
-        nome_file = url.split("/")[-1] # estrae solo il nome del file per il print
+        nome_file = url.split("/")[-1]  # estrae solo il nome del file per il print
         print(f"[*] Caricamento firme malevole da {nome_file}...")
 
         try:
             response = requests.get(url, timeout=10)
 
-            for riga in response.text.splitlines():
-                firma = riga.strip()
-                if firma and not firma.startswith("#"):  # Ignora righe vuote e commenti
-                    FIRME_MALEVOLE.append(firma)
+            # Controlla che la risposta sia HTTP 200 OK prima di leggere le firme (evita di caricare pagine 404)
+            if response.status_code == 200:
+                for riga in response.text.splitlines():
+                    firma = riga.strip()
+                    # Ignora righe vuote, commenti e stringhe < 3 caratteri per evitare falsi positivi sui numeri
+                    if len(firma) >= 3 and not firma.startswith("#"):
+                        FIRME_MALEVOLE.append(firma)
+            else:
+                print(f"[!] Errore HTTP {response.status_code} per {nome_file} (file ignorato)")
 
         except Exception as e:
             print(f"[!] Errore durante il caricamento delle firme da {nome_file}: {e}")
 
     if not FIRME_MALEVOLE:
-        print("[!] Tutte le connessioni fallite. Attivazione firme di fallback hardcodate.")
+        print("[!] Tutte le connessioni fallite o non valide. Attivazione firme di fallback hardcodate.")
         FIRME_MALEVOLE.extend(["DROP TABLE", "SELECT", "UNION", "1=1", "; rm -rf", "/etc/passwd"])
     else:
         print(f"[*] Caricamento firme malevole completato. Totale firme caricate: {len(FIRME_MALEVOLE)}")
+
         
 def is_payload_malicious(valore): # controlla se il payload contiene firme malevole
     valore_str = str(valore).upper()
     return any(firma.upper() in valore_str for firma in FIRME_MALEVOLE)
 
-def valida_regola_fisica(azione, valore): # controlla se il valore è compreso tra i limiti consentiti per l'azione specificata
-    limit_consentiti = REGOLE_ELETTRICHE.get(azione)
-
-    if limit_consentiti is None: # l'azione non è riconosciuta, comando illegittimo
+def valida_regola_fisica(azione, valore):
+    """
+    Controlla se il valore è valido per l'azione specificata:
+    - TRIP_BREAKER accetta solo valori discreti 0 o 1.
+    - Le grandezze elettriche continue vengono verificate nei rispettivi intervalli.
+    """
+    try:
+        valore_numerico = float(valore)
+    except (ValueError, TypeError):
         return False
 
-    minimo, massimo = limit_consentiti # estrapola i valori minimi e massimi della tupla
+    # Controllo discreto per l'interruttore (evita valori intermedi come 0.5)
+    if azione == "TRIP_BREAKER":
+        return valore_numerico in (0.0, 1.0)
 
-    try: 
-        valore_numerico = float(valore) 
-    except (ValueError, TypeError): # FIX: Aggiunto TypeError se passano array o dict 
-        return False  # il valore non è un numero
+    limiti_consentiti = REGOLE_ELETTRICHE.get(azione)
+    if limiti_consentiti is None:
+        return False
 
-    if minimo <= valore_numerico <= massimo: # se il valore è compreso tra i limiti consentiti
-        return True # tutto ok
-    else:
-        return False  # valore anomalo
+    minimo, massimo = limiti_consentiti
+    return minimo <= valore_numerico <= massimo
