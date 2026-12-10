@@ -16,7 +16,7 @@ REGOLE_ELETTRICHE = {
     "SET_FREQUENCY": (49.5, 50.5),
     "SET_VOLTAGE": (18000, 22000),
     "SET_ACTIVE_POWER": (0, 500),
-    "TRIP_BREAKER": (0, 1)
+    "": (0, 1)
 }
 
 # Dizionario delle zone intoccabili basato sulla topologia a 9 nodi

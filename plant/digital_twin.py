@@ -89,7 +89,7 @@ class SmartGridTwin:
             return {"status": "ERROR", "codice_errore": "CAMPO_MANCANTE"}
         if azione not in AZIONI:
             return {"status": "ERROR", "codice_errore": "AZIONE_SCONOSCIUTA"}
-        if azione == "TRIP_BREAKER":
+        if azione == TRIP_BREAKER:
             # Interruttore: il valore deve essere "0" o "1"
             if valore not in VALORI_BREAKER:
                 return {"status": "ERROR", "codice_errore": "VALORE_NON_VALIDO"}
@@ -111,7 +111,7 @@ class SmartGridTwin:
 
                 # Il lock garantisce che un solo thread alla volta modifichi lo stato
         with self.lock:
-            if azione == "TRIP_BREAKER":
+            if azione == TRIP_BREAKER:
                 # Apro o chiudo l'interruttore: e' sempre permesso
                 self.grid.nodes[target]["stato"] = VALORI_BREAKER[valore]
             else:
