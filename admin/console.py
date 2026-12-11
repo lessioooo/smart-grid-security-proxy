@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import time
+import urllib.request
 
 from dotenv import load_dotenv
 
@@ -66,6 +67,26 @@ def invia_comando(comando, host="127.0.0.1", porta=5000):
         return "ERRORE: impossibile connettersi al proxy (è acceso?)"
 
 
+def invia_stato_alla_dashboard(risposta):
+    try:
+        dati = json.loads(risposta)
+    except json.JSONDecodeError:
+        return  # risposta di blocco (testo semplice): niente da inviare
+    if not isinstance(dati, dict) or "stato_nodi" not in dati:
+        return
+
+    richiesta = urllib.request.Request(
+        "http://127.0.0.1:8000/api/stato",
+        data=json.dumps(dati).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        urllib.request.urlopen(richiesta, timeout=2)
+    except OSError:
+        pass  # dashboard spenta: la console funziona lo stesso
+
+
 def main():
     if not CHIAVE:
         print("ERRORE: CHIAVE_CENTRALE non trovata nel file .env")
@@ -85,6 +106,7 @@ def main():
         print("JSON da inviare:", json.dumps(comando))
         risposta = invia_comando(comando)
         print("Risposta del proxy:", risposta)
+        invia_stato_alla_dashboard(risposta)
 
 
 if __name__ == "__main__":

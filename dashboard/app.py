@@ -1,13 +1,15 @@
 import os
 import sqlite3
+from datetime import datetime
 
-from flask import Flask, jsonify, render_template
+from flask import Flask, jsonify, render_template, request
 
 app = Flask(__name__)
 
 # Il database lo crea il proxy nella radice della repo
 RADICE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_FILE = os.path.join(RADICE, "nids_log.db")
+STATO = {"stato_nodi": {}, "ospedale_alimentato": None, "aggiornato": None}
 
 
 def leggi_allarmi(limite=50):
@@ -40,6 +42,24 @@ def home():
 @app.route("/api/allarmi")
 def api_allarmi():
     return jsonify(leggi_allarmi())
+
+
+@app.route("/api/stato", methods=["GET"])
+def leggi_stato():
+    return jsonify(STATO)
+
+
+@app.route("/api/stato", methods=["POST"])
+def aggiorna_stato():
+    dati = request.get_json(silent=True)
+    if not isinstance(dati, dict) or not isinstance(dati.get("stato_nodi"), dict):
+        return jsonify({"errore": "formato non valido"}), 400
+
+    STATO["stato_nodi"] = {str(k): str(v)
+                           for k, v in dati["stato_nodi"].items()}
+    STATO["ospedale_alimentato"] = bool(dati.get("ospedale_alimentato"))
+    STATO["aggiornato"] = datetime.now().strftime("%H:%M:%S")
+    return jsonify({"ok": True})
 
 
 if __name__ == "__main__":

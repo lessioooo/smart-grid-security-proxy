@@ -11,9 +11,17 @@
     th, td { padding: 8px 12px; border: 1px solid #ddd; text-align: left; }
     th { background: #333; color: white; }
     tr:nth-child(even) { background: #fafafa; }
+    #nodi { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; margin-bottom: 1.5rem; }
+    .nodo { padding: 12px; border-radius: 6px; color: white; }
+    .nodo.chiuso { background: #2e7d32; }
+    .nodo.aperto { background: #c62828; }
+    #ospedale { margin: 0.5rem 0 1rem; font-weight: bold; }
   </style>
 </head>
 <body>
+  <h1>Stato della rete</h1>
+  <div id="ospedale">Nessun dato: invia un comando dalla console</div>
+  <div id="nodi"></div>
   <h1>NIDS - Allarmi</h1>
   <div id="stato">Caricamento...</div>
 
@@ -29,7 +37,38 @@
 
   <script>
     const CAMPI = ["id", "timestamp", "ip_sorgente", "target", "azione", "motivo"];
+    
+    async function aggiornaStato() {
+      try {
+        const risposta = await fetch("/api/stato");
+        const stato = await risposta.json();
+        const nodi = stato.stato_nodi;
 
+        const contenitore = document.getElementById("nodi");
+        contenitore.innerHTML = "";
+        for (const nome in nodi) {
+          const scheda = document.createElement("div");
+          scheda.className = "nodo " + (nodi[nome] === "CHIUSO" ? "chiuso" : "aperto");
+          scheda.textContent = nome + ": " + nodi[nome];
+          contenitore.appendChild(scheda);
+        }
+
+        const ospedale = document.getElementById("ospedale");
+        if (stato.ospedale_alimentato === null) {
+          ospedale.textContent = "Nessun dato: invia un comando dalla console";
+        } else {
+          ospedale.textContent = "Ospedale: " +
+          (stato.ospedale_alimentato ? "ALIMENTATO" : "ISOLATO") +
+          " (aggiornato alle " + stato.aggiornato + ")";
+        }
+      } catch (errore) {
+        document.getElementById("ospedale").textContent = "Errore: server non raggiungibile";
+      }
+    }
+    aggiornaStato();
+    setInterval(aggiornaStato, 3000);
+    
+    
     async function aggiorna() {
       try {
         const risposta = await fetch("/api/allarmi");
