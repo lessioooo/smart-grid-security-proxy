@@ -1,16 +1,13 @@
-from math import nan
-
 from digital_twin import SmartGridTwin
 
 def comando(target, azione="TRIP_BREAKER", valore="1"): #Dizionario che il proxy invia al digital twin
     return {"target": target, "azione": azione, "valore": valore}
 
+#--------TEST SULLA LOGICA DI RETE---------
 
 def test_stato_iniziale(): #Stato iniziale di rete: tutti nodi chiusi, ospedale alimentato
     twin = SmartGridTwin()
     assert twin.ospedale_alimentato() is True
-
-    #--------TEST SULLA LOGICA DI RETE---------
 
 def test_apro_solo_nord_ospedale_alimentato(): #Apro solo la sottostazione nord, ospedale alimentato
     twin = SmartGridTwin()
@@ -48,7 +45,7 @@ def test_ospedale_aperto(): #Apro l'ospedale, ospedale non alimentato
     assert risposta["status"] == "SUCCESS"
     assert risposta["ospedale_alimentato"] is False
 
-    #--------TEST DI VALIDAZIONE---------
+#--------TEST DI VALIDAZIONE---------
 
 def test_azione_sconosciuta(): #Se ricevo un'azione sconosciuta, essa viene riconosciuta come tale, viene mandato errore specifico e ci si accerta che l'ospedale sia ancora alimentato
     twin = SmartGridTwin()
@@ -91,25 +88,7 @@ def test_json_con_campi_extra(): #Se il json contiene campi extra, essi vengono 
     assert risposta["status"] == "SUCCESS"
     assert risposta["ospedale_alimentato"] is True
 
-    #--------TEST DI ROBUSTEZZA---------
-
-def test_input_spazzatura_non_crasha(): #Se il twin riceve input strani, manda a schermo sempre ERROR
-    twin = SmartGridTwin()
-    spazzatura = ['', ' ', 'null', 'true', '"stringa"', '[]', '{}',
-                  '{"target": null}', '{"target": 5, "azione": 5, "valore": 5}',
-                  '\x00\xff', '{' * 1000, 'a' * 100000]
-    for testo in spazzatura:
-        risposta = twin.processa_json(testo)
-        assert risposta["status"] == "ERROR"
-
-def test_processa_json_non_stringa(): #Se il twin riceve un json che non è una stringa, manda ERROR
-    twin = SmartGridTwin()
-    assert twin.processa_json(None)["status"] == "ERROR"
-
-def test_json_annidato_profondo(): #Se si prova a mandare un json annidato, il twin non crasha, manda ERROR
-    twin = SmartGridTwin()
-    assert twin.processa_json('[' * 100000)["status"] == "ERROR"
-
+#--------TEST DI NORMALIZZAZIONE---------
 
 def test_target_maiuscolo(): #Il proxy manda il target in MAIUSCOLO: il twin deve accettarlo
     twin = SmartGridTwin()  
@@ -118,7 +97,6 @@ def test_target_maiuscolo(): #Il proxy manda il target in MAIUSCOLO: il twin dev
     )
     assert risposta["status"] == "SUCCESS"
     
-
 def test_valore_float_intero(): #Il proxy manda il valore come float (1.0): deve diventare "1"
     twin = SmartGridTwin()
     risposta = twin.esegui_comando(
@@ -142,6 +120,30 @@ def test_valore_bool_rifiutato():
     )
     assert risposta["status"] == "ERROR"
     assert risposta["codice_errore"] == "CAMPO_MANCANTE"
+
+#--------TEST DI ROBUSTEZZA---------
+
+def test_input_spazzatura_non_crasha(): #Se il twin riceve input strani, manda a schermo sempre ERROR
+    twin = SmartGridTwin()
+    spazzatura = ['', ' ', 'null', 'true', '"stringa"', '[]', '{}',
+                  '{"target": null}', '{"target": 5, "azione": 5, "valore": 5}',
+                  '\x00\xff', '{' * 1000, 'a' * 100000]
+    for testo in spazzatura:
+        risposta = twin.processa_json(testo)
+        assert risposta["status"] == "ERROR"
+
+def test_processa_json_non_stringa(): #Se il twin riceve un json che non è una stringa, manda ERROR
+    twin = SmartGridTwin()
+    assert twin.processa_json(None)["status"] == "ERROR"
+
+def test_json_annidato_profondo(): #Se si prova a mandare un json annidato, il twin non crasha, manda ERROR
+    twin = SmartGridTwin()
+    assert twin.processa_json('[' * 100000)["status"] == "ERROR"
+
+def test_numero_enorme_non_crasha(): #Se si riceve un numero di 5000 cifre, dà errore, non crash
+    twin = SmartGridTwin()
+    risposta = twin.processa_json('{"valore": ' + "1" * 5000 + "}")
+    assert risposta["codice_errore"] == "JSON_NON_VALIDO"
 
 #--------TEST DEI SET*---------
 
@@ -192,3 +194,19 @@ def test_set_voltage_nodo_scollegato():
     assert risposta["status"] == "ERROR"
     assert risposta["codice_errore"] == "NODO_SCOLLEGATO"
 
+def test_valori_limite_accettati(): #Gli estremi del range sono validi
+    twin = SmartGridTwin()
+    for valore in (49.5, 50.5):
+        risposta = twin.esegui_comando(comando("centrale", "SET_FREQUENCY", valore))
+        assert risposta["status"] == "SUCCESS"
+
+def test_set_su_nodo_senza_corrente(): #La cabina è chiusa ma a monte è spento
+    twin = SmartGridTwin()
+    twin.esegui_comando(comando("sottostazione_nord"))
+    risposta = twin.esegui_comando(comando("cabina_residenziale", "SET_VOLTAGE", 20000))
+    assert risposta["codice_errore"] == "NODO_SCOLLEGATO"
+
+def test_risposta_contiene_parametri(): #I valori impostati compaiono nella risposta
+    twin = SmartGridTwin()
+    risposta = twin.esegui_comando(comando("centrale", "SET_VOLTAGE", 20000))
+    assert risposta["parametri"] == {"centrale": {"SET_VOLTAGE": 20000.0}}

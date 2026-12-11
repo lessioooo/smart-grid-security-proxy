@@ -12,10 +12,10 @@ def visualizza_topologia(grid, output_path="topologia_grid.png"):
         "centrale": (0.0, 2.0),
         "sottostazione_nord": (1.2, 3.2),
         "sottostazione_sud": (1.2, 0.8),
-        "cabina_residenziale": (2.5, 4.0),
-        "cabina_scolastica": (2.5, 2.6),
-        "cabina_commerciale": (2.5, 1.4),
-        "cabina_sportiva": (2.5, 0.0),
+        "cabina_residenziale": (2.5, 5.0),
+        "cabina_scolastica": (2.5, 3.6),
+        "cabina_commerciale": (2.5, 0.4),
+        "cabina_sportiva": (2.5, -1.0),
         "ospedale": (3.8, 2.0),
     }
 
@@ -31,13 +31,16 @@ def visualizza_topologia(grid, output_path="topologia_grid.png"):
         else:
             colori_nodi.append("#5dade2")  # Azzurro: cabine di carico
 
-    nx.draw_networkx_nodes(
+    # Il "_" diventa un a capo, cosi' i nomi stanno nei cerchi
+    etichette = {nome: nome.replace("_", "\n") for nome in grid.nodes}
+
+    nx.draw_networkx_labels(
         grid,
+        labels=etichette,
         pos=posizioni,
-        node_color=colori_nodi,
-        node_size=3400,
-        edgecolors="black",
-        linewidths=1.5,
+        font_size=8,
+        font_weight="bold",
+        font_color="white",
     )
 
     nx.draw_networkx_edges(

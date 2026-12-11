@@ -1,16 +1,16 @@
 import socket
 import json
 
-
 def invia(payload):
-    """Manda un messaggio (in byte) al twin e stampa la risposta."""
+    # Manda un messaggio (in byte) al twin e stampa la risposta
     # Crea il socket lato CLIENTE (stesso tipo di quello del server)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
         # Si collega al twin: "bussa" alla porta 5001 della nostra macchina
+        client.settimeout(10)  # non resta bloccato per sempre
         client.connect(("127.0.0.1", 5001))
 
-        # Manda i byte al server
-        client.sendall(payload)
+        # Manda i byte al server; l'a capo segna la fine del messaggio
+        client.sendall(payload + b"\n")
 
         # Aspetta la risposta (massimo 4096 byte) e la stampa come testo
         risposta = client.recv(4096)
