@@ -4,12 +4,13 @@ import socket
 import threading
 import os
 import math
+import logging
 
 CHIUSO = "CHIUSO"
 APERTO = "APERTO"
 
 TRIP_BREAKER = "TRIP_BREAKER"
-AZIONI = {"TRIP_BREAKER", "SET_FREQUENCY", "SET_VOLTAGE", "SET_ACTIVE_POWER"}
+AZIONI = {TRIP_BREAKER, "SET_FREQUENCY", "SET_VOLTAGE", "SET_ACTIVE_POWER"}
 LIMITI_PARAMETRI = {
     "SET_FREQUENCY": (49.5, 50.5),
     "SET_VOLTAGE": (18000, 22000),
@@ -21,7 +22,10 @@ HOST = "0.0.0.0"
 PORTA = 5001
 
 #Legge dalla variabile d'ambiente IP_CONSENTITI l'elenco degli IP ammessi, se la variabile non esiste, ammette solo la macchina locale ("127.0.0.1").
-IP_CONSENTITI = set(os.environ.get("IP_CONSENTITI", "127.0.0.1").split(",")) 
+IP_CONSENTITI = {ip.strip() for ip in os.environ.get("IP_CONSENTITI", "127.0.0.1").split(",")} 
+
+def errore(codice): #Restituisce la generica risposta di errore
+    return {"status": "ERROR", "codice_errore": codice}
 
 class SmartGridTwin:
     def __init__(self):
@@ -55,13 +59,26 @@ class SmartGridTwin:
     def stato_nodi(self):
         return {nome: attributi["stato"] for nome, attributi in self.grid.nodes(data=True)}
 
-    def ospedale_alimentato(self): #Verifica se esiste un percorso dalla centrale all'ospedale considerando solo i nodi chiusi
-        nodi_chiusi = [nome for nome, attributi in self.grid.nodes(data=True) if attributi["stato"] == CHIUSO]
-        sottografo = self.grid.subgraph(nodi_chiusi) #Definizione del sottografo contenente solo i nodi chiusi
+    def nodo_alimentato(self, nome): #Verifica se esiste un percorso di nodi chiusi dalla centrale al nodo indicato
+        nodi_chiusi = [n for n, attributi in self.grid.nodes(data=True) if attributi["stato"] == CHIUSO]
+        sottografo = self.grid.subgraph(nodi_chiusi) #Sottografo con i soli nodi chiusi
         try:
-            return nx.has_path(sottografo, "centrale", "ospedale")
-        except nx.NodeNotFound: #se l'ospedale o la centrale sono isolati, non sono presenti nel sottografo, quindi è normale che nonn esista un percorso che colleghi centrale e ospedale
+            return nx.has_path(sottografo, "centrale", nome)
+        except nx.NodeNotFound: #La centrale o il nodo sono aperti, quindi non compaiono nel sottografo
             return False
+
+    def ospedale_alimentato(self):
+        return self.nodo_alimentato("ospedale")
+
+    def parametri_nodi(self): #Restituisce i valori SET_* salvati, solo per i nodi alimentati
+        parametri = {}
+        for nome, attributi in self.grid.nodes(data=True):
+            if not self.nodo_alimentato(nome): #Un nodo spento non mostra valori vecchi
+                continue
+            valori = {chiave: v for chiave, v in attributi.items() if chiave in LIMITI_PARAMETRI}
+            if valori:
+                parametri[nome] = valori
+        return parametri
 
     def normalizza_proxy(self, cmd): #Il twin riceve ciò che arriva dal proxy e lo normalizza secondo i suoi parametri
         
@@ -85,92 +102,132 @@ class SmartGridTwin:
     def esegui_comando(self, cmd):
         target, azione, valore = self.normalizza_proxy(cmd)
 
-        if not isinstance(target, str) or not isinstance(azione, str) or not isinstance(valore, str):
-            return {"status": "ERROR", "codice_errore": "CAMPO_MANCANTE"}
+        # Controllo i tre campi: assente -> CAMPO_MANCANTE, presente ma non stringa -> CAMPO_NON_VALIDO
+        for contenuto in (target, azione, valore):
+            if contenuto is None:
+                return errore("CAMPO_MANCANTE")
+            if not isinstance(contenuto, str):
+                return errore("CAMPO_NON_VALIDO")
         if azione not in AZIONI:
-            return {"status": "ERROR", "codice_errore": "AZIONE_SCONOSCIUTA"}
-        if azione == "TRIP_BREAKER":
+            return errore("AZIONE_SCONOSCIUTA")
+        if azione == TRIP_BREAKER:
             # Interruttore: il valore deve essere "0" o "1"
             if valore not in VALORI_BREAKER:
-                return {"status": "ERROR", "codice_errore": "VALORE_NON_VALIDO"}
+                return errore("VALORE_NON_VALIDO")
         else:
             # Azione numerica: il valore arriva come stringa, lo converto in numero
             try:
                 numero = float(valore)
             except ValueError:
-                return {"status": "ERROR", "codice_errore": "VALORE_NON_VALIDO"}
+                return errore("VALORE_NON_VALIDO")
             # float() accetta anche "nan" e "inf": li escludo
             if not math.isfinite(numero):
-                return {"status": "ERROR", "codice_errore": "VALORE_NON_VALIDO"}
+                return errore("VALORE_NON_VALIDO")
             # Controllo che il numero sia dentro i limiti dell'azione
             minimo, massimo = LIMITI_PARAMETRI[azione]
             if not (minimo <= numero <= massimo):
-                return {"status": "ERROR", "codice_errore": "VALORE_FUORI_RANGE"}
+                return errore("VALORE_FUORI_RANGE")
         if target not in self.grid.nodes:
-            return {"status": "ERROR", "codice_errore": "NODO_INESISTENTE"}
+            return errore("NODO_INESISTENTE")
 
-                # Il lock garantisce che un solo thread alla volta modifichi lo stato
+        # Il lock garantisce che un solo thread alla volta modifichi lo stato
         with self.lock:
-            if azione == "TRIP_BREAKER":
-                # Apro o chiudo l'interruttore: e' sempre permesso
+            if azione == TRIP_BREAKER:
+                # Apro o chiudo l'interruttore: è sempre permesso
                 self.grid.nodes[target]["stato"] = VALORI_BREAKER[valore]
             else:
-                # Un nodo APERTO e' scollegato: non accetta parametri elettrici
-                if self.grid.nodes[target]["stato"] == VALORI_BREAKER["1"]:
-                    return {"status": "ERROR", "codice_errore": "NODO_SCOLLEGATO"}
+                # Un nodo senza corrente non accetta parametri elettrici
+                if not self.nodo_alimentato(target):
+                    return errore("NODO_SCOLLEGATO")
                 # Salvo il numero come attributo del nodo (es. "SET_VOLTAGE": 20000.0)
                 self.grid.nodes[target][azione] = numero
             return {
                 "status": "SUCCESS",
                 "ospedale_alimentato": self.ospedale_alimentato(),
                 "stato_nodi": self.stato_nodi(),
+                "parametri": self.parametri_nodi(),
             }
     
     def processa_json(self, testo):
         try:
             cmd = json.loads(testo) #Decodifica la stringa json in un dizionario python
-        except (json.JSONDecodeError, TypeError, RecursionError):
-            return {"status": "ERROR", "codice_errore": "JSON_NON_VALIDO"}
+        except (ValueError, TypeError, RecursionError): #ValueError comprende JSON rotto e numeri enormi
+            return errore("JSON_NON_VALIDO")
         if not isinstance(cmd, dict):
-            return {"status": "ERROR", "codice_errore": "JSON_NON_VALIDO"}
+            return errore("JSON_NON_VALIDO")
         return self.esegui_comando(cmd)  
 
+def messaggio_completo(dati): #Il messaggio e' finito se contiene un a capo o se e' gia' un JSON intero
+    if b"\n" in dati:
+        return True
+    try:
+        json.loads(dati)
+        return True
+    except (ValueError, RecursionError):
+        return False
+
+def stampa_pacchetto(addr, dati): #Stampa il JSON ricevuto, appena arriva e prima di elaborarlo
+    testo = dati.decode("utf-8", errors="replace") #byte -> testo
+    testo = testo.replace("\r", " ").replace("\n", " ")[:500]  #Sostituisce l'a capo con uno spazio: sta tutto su UNA RIGA SOLA, evitando l'alterazione del log. Limita a 500 caratteri: il log non si riempie di testo inutile
+    logging.info("[RX] da=%s byte=%d json=%s", addr[0], len(dati), testo) #RECEIVED: Dice da quale IP arriva, quanti byte e il JSON ricevuto 
+
+
 def gestisci_client(conn, addr, twin):
-    with conn: 
-        conn.settimeout(5.0)  #Se per 5 secondi sulla connessione stabilita non succede niente solleva eccezione
+    with conn:
+        conn.settimeout(5.0)  #Se per 5 secondi non arriva niente solleva eccezione
+        dati = b""
+        timeout_scaduto = False  # Diventa True solo se il tempo scade davvero
         try:
-            dati = conn.recv(4096) #Può ricevere un massimo di 4096 byte
-            testo = dati.decode("utf-8", errors="replace") #Decodifica byte -> stringa; i byte illeggibili vengono sostituiti con carattere di sostituzione
-            risposta = twin.processa_json(testo) #Controlla che la stringa sia un json valido; restituisce sempre un dizionario python
+            # TCP puo' spezzare il messaggio: leggo a pezzi finche' non e' completo (circa 4096 byte al massimo)
+            while len(dati) <= 4096:
+                pezzo = conn.recv(1024)
+                if not pezzo:  # il client ha chiuso la connessione
+                    break
+                dati += pezzo
+                if messaggio_completo(dati):
+                    break
         except socket.timeout:
-            risposta = {"status": "ERROR", "codice_errore": "TIMEOUT"}
-        except OSError: #Cattura errori di connessione, ad esempio se il client chiude la connessione prima che il server abbia finito di leggere i dati
+            timeout_scaduto = True  # elaboro comunque quello che e' arrivato 
+        except OSError: #Errore di connessione
+            logging.warning("Errore di connessione con %s", addr[0])
             return
+        
+        stampa_pacchetto(addr, dati) #Mostro il JSON arrivato, anche se poi risulta invalido
+        testo = dati.decode("utf-8", errors="replace") #Byte -> stringa
+        if testo:
+            risposta = twin.processa_json(testo)
+        elif timeout_scaduto:
+            risposta = errore("TIMEOUT")
+        else:
+            risposta = errore("MESSAGGIO_VUOTO")
+
+        logging.info("[TX] a=%s esito=%s", addr[0], risposta.get("codice_errore", risposta["status"])) #TRANSMITTED: Registro l'esito della risposta (codice_errore o SUCCESS) e l'IP del client
         try:
-            conn.sendall(json.dumps(risposta).encode("utf-8")) #Codifica inversa: dizionario -> testo json -> byte; sendall invia tutti i byte al client
+            conn.sendall(json.dumps(risposta).encode("utf-8")) #Dizionario -> testo JSON -> byte
         except OSError:
-            pass  # Se la connessione è stata chiusa dal client, ignora l'errore
+            pass  # Il client ha gia' chiuso
 
 def avvia_server():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     twin = SmartGridTwin()
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM) #Questa riga crea un socket che funziona su reti ipV4 (AF_INET) tramite il protocollo TCP (SOCK_STREAM)
-    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1) #Permette di riavviare il server subito dopo averlo fermato
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM) #Socket IPv4 (AF_INET) su protocollo TCP (SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1) #Permette di riavviare subito il server
     server.bind((HOST, PORTA)) #Assegna al socket host e porta (5001)
-    server.listen() #Da qui il server si mette in ascolto di connessioni in arrivo e le mette in coda
-    print("Sportello aperto sulla porta", PORTA)
-    while True: #Server continua all'infinito 
-        conn, addr = server.accept() #accept() blocca l'esecuzione finché non arriva una connessione; quando arriva, restituisce un nuovo socket (conn) e l'indirizzo del client (addr)
-        print("Connessione da", addr)
-        if addr[0] not in IP_CONSENTITI: #Se l'IP del client non è nella lista degli IP consentiti, chiude la connessione
-            print("Connessione rifiutata da", addr)
+    server.listen() #Il server si mette in ascolto
+    logging.info("Sportello aperto sulla porta %s", PORTA)
+    while True: #Server continua all'infinito
+        conn, addr = server.accept() #Aspetta una connessione: restituisce il socket e l'indirizzo del client
+        if addr[0] not in IP_CONSENTITI: #IP non autorizzato: chiude la connessione
+            logging.warning("Connessione rifiutata da %s", addr[0])
             conn.close()
             continue
-        thread = threading.Thread(      #Crea un nuovo thread, un ramo che permette di gestire la connessione con il client, in parallelo ad altre connessioni; in questo modo il server può gestire più client contemporaneamente
-            target = gestisci_client, 
+        logging.info("[CONNESSIONE] da=%s", addr[0]) #Connessione accettata: il JSON arriva subito dopo
+        thread = threading.Thread( #Un thread per ogni client, per gestirne più di uno insieme
+            target = gestisci_client,
             args = (conn, addr, twin),
-            daemon = True  # Thread demone: si chiude automaticamente quando il programma principale termina
+            daemon = True  # Si chiude quando termina il programma principale
         )
-        thread.start() #Fa partire il thread
+        thread.start()
 
 if __name__ == "__main__":
-   avvia_server()
+    avvia_server()
