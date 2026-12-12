@@ -24,6 +24,9 @@ PORTA = 5001
 #Legge dalla variabile d'ambiente IP_CONSENTITI l'elenco degli IP ammessi, se la variabile non esiste, ammette solo la macchina locale ("127.0.0.1").
 IP_CONSENTITI = {ip.strip() for ip in os.environ.get("IP_CONSENTITI", "127.0.0.1").split(",")} 
 
+def errore(codice): #Restituisce la generica risposta di errore
+    return {"status": "ERROR", "codice_errore": codice}
+
 class SmartGridTwin:
     def __init__(self):
         self.grid = nx.DiGraph()
@@ -67,9 +70,11 @@ class SmartGridTwin:
     def ospedale_alimentato(self):
         return self.nodo_alimentato("ospedale")
 
-    def parametri_nodi(self): #Restituisce i valori SET_* salvati, solo per i nodi che ne hanno
+    def parametri_nodi(self): #Restituisce i valori SET_* salvati, solo per i nodi alimentati
         parametri = {}
         for nome, attributi in self.grid.nodes(data=True):
+            if not self.nodo_alimentato(nome): #Un nodo spento non mostra valori vecchi
+                continue
             valori = {chiave: v for chiave, v in attributi.items() if chiave in LIMITI_PARAMETRI}
             if valori:
                 parametri[nome] = valori
@@ -97,29 +102,33 @@ class SmartGridTwin:
     def esegui_comando(self, cmd):
         target, azione, valore = self.normalizza_proxy(cmd)
 
-        if not isinstance(target, str) or not isinstance(azione, str) or not isinstance(valore, str):
-            return {"status": "ERROR", "codice_errore": "CAMPO_MANCANTE"}
+        # Controllo i tre campi: assente -> CAMPO_MANCANTE, presente ma non stringa -> CAMPO_NON_VALIDO
+        for contenuto in (target, azione, valore):
+            if contenuto is None:
+                return errore("CAMPO_MANCANTE")
+            if not isinstance(contenuto, str):
+                return errore("CAMPO_NON_VALIDO")
         if azione not in AZIONI:
-            return {"status": "ERROR", "codice_errore": "AZIONE_SCONOSCIUTA"}
+            return errore("AZIONE_SCONOSCIUTA")
         if azione == TRIP_BREAKER:
             # Interruttore: il valore deve essere "0" o "1"
             if valore not in VALORI_BREAKER:
-                return {"status": "ERROR", "codice_errore": "VALORE_NON_VALIDO"}
+                return errore("VALORE_NON_VALIDO")
         else:
             # Azione numerica: il valore arriva come stringa, lo converto in numero
             try:
                 numero = float(valore)
             except ValueError:
-                return {"status": "ERROR", "codice_errore": "VALORE_NON_VALIDO"}
+                return errore("VALORE_NON_VALIDO")
             # float() accetta anche "nan" e "inf": li escludo
             if not math.isfinite(numero):
-                return {"status": "ERROR", "codice_errore": "VALORE_NON_VALIDO"}
+                return errore("VALORE_NON_VALIDO")
             # Controllo che il numero sia dentro i limiti dell'azione
             minimo, massimo = LIMITI_PARAMETRI[azione]
             if not (minimo <= numero <= massimo):
-                return {"status": "ERROR", "codice_errore": "VALORE_FUORI_RANGE"}
+                return errore("VALORE_FUORI_RANGE")
         if target not in self.grid.nodes:
-            return {"status": "ERROR", "codice_errore": "NODO_INESISTENTE"}
+            return errore("NODO_INESISTENTE")
 
         # Il lock garantisce che un solo thread alla volta modifichi lo stato
         with self.lock:
@@ -129,7 +138,7 @@ class SmartGridTwin:
             else:
                 # Un nodo senza corrente non accetta parametri elettrici
                 if not self.nodo_alimentato(target):
-                    return {"status": "ERROR", "codice_errore": "NODO_SCOLLEGATO"}
+                    return errore("NODO_SCOLLEGATO")
                 # Salvo il numero come attributo del nodo (es. "SET_VOLTAGE": 20000.0)
                 self.grid.nodes[target][azione] = numero
             return {
@@ -143,9 +152,9 @@ class SmartGridTwin:
         try:
             cmd = json.loads(testo) #Decodifica la stringa json in un dizionario python
         except (ValueError, TypeError, RecursionError): #ValueError comprende JSON rotto e numeri enormi
-            return {"status": "ERROR", "codice_errore": "JSON_NON_VALIDO"}
+            return errore("JSON_NON_VALIDO")
         if not isinstance(cmd, dict):
-            return {"status": "ERROR", "codice_errore": "JSON_NON_VALIDO"}
+            return errore("JSON_NON_VALIDO")
         return self.esegui_comando(cmd)  
 
 def messaggio_completo(dati): #Il messaggio e' finito se contiene un a capo o se e' gia' un JSON intero
@@ -157,10 +166,17 @@ def messaggio_completo(dati): #Il messaggio e' finito se contiene un a capo o se
     except (ValueError, RecursionError):
         return False
 
+def stampa_pacchetto(addr, dati): #Stampa il JSON ricevuto, appena arriva e prima di elaborarlo
+    testo = dati.decode("utf-8", errors="replace") #byte -> testo
+    testo = testo.replace("\r", " ").replace("\n", " ")[:500]  #Sostituisce l'a capo con uno spazio: sta tutto su UNA RIGA SOLA, evitando l'alterazione del log. Limita a 500 caratteri: il log non si riempie di testo inutile
+    logging.info("[RX] da=%s byte=%d json=%s", addr[0], len(dati), testo) #RECEIVED: Dice da quale IP arriva, quanti byte e il JSON ricevuto 
+
+
 def gestisci_client(conn, addr, twin):
     with conn:
         conn.settimeout(5.0)  #Se per 5 secondi non arriva niente solleva eccezione
         dati = b""
+        timeout_scaduto = False  # Diventa True solo se il tempo scade davvero
         try:
             # TCP puo' spezzare il messaggio: leggo a pezzi finche' non e' completo (circa 4096 byte al massimo)
             while len(dati) <= 4096:
@@ -171,20 +187,21 @@ def gestisci_client(conn, addr, twin):
                 if messaggio_completo(dati):
                     break
         except socket.timeout:
-            pass  # elaboro quello che e' arrivato
+            timeout_scaduto = True  # elaboro comunque quello che e' arrivato 
         except OSError: #Errore di connessione
             logging.warning("Errore di connessione con %s", addr[0])
             return
-
+        
+        stampa_pacchetto(addr, dati) #Mostro il JSON arrivato, anche se poi risulta invalido
         testo = dati.decode("utf-8", errors="replace") #Byte -> stringa
         if testo:
             risposta = twin.processa_json(testo)
+        elif timeout_scaduto:
+            risposta = errore("TIMEOUT")
         else:
-            risposta = {"status": "ERROR", "codice_errore": "TIMEOUT"}
+            risposta = errore("MESSAGGIO_VUOTO")
 
-        # Registro chi ha mandato cosa e com'e' andata (%r evita righe di log falsificate)
-        logging.info("da=%s comando=%r esito=%s", addr[0], testo[:200],
-                     risposta.get("codice_errore", risposta["status"]))
+        logging.info("[TX] a=%s esito=%s", addr[0], risposta.get("codice_errore", risposta["status"])) #TRANSMITTED: Registro l'esito della risposta (codice_errore o SUCCESS) e l'IP del client
         try:
             conn.sendall(json.dumps(risposta).encode("utf-8")) #Dizionario -> testo JSON -> byte
         except OSError:
@@ -204,6 +221,7 @@ def avvia_server():
             logging.warning("Connessione rifiutata da %s", addr[0])
             conn.close()
             continue
+        logging.info("[CONNESSIONE] da=%s", addr[0]) #Connessione accettata: il JSON arriva subito dopo
         thread = threading.Thread( #Un thread per ogni client, per gestirne più di uno insieme
             target = gestisci_client,
             args = (conn, addr, twin),

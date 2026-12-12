@@ -31,16 +31,13 @@ def visualizza_topologia(grid, output_path="topologia_grid.png"):
         else:
             colori_nodi.append("#5dade2")  # Azzurro: cabine di carico
 
-    # Il "_" diventa un a capo, cosi' i nomi stanno nei cerchi
-    etichette = {nome: nome.replace("_", "\n") for nome in grid.nodes}
-
-    nx.draw_networkx_labels(
+    nx.draw_networkx_nodes(
         grid,
-        labels=etichette,
         pos=posizioni,
-        font_size=8,
-        font_weight="bold",
-        font_color="white",
+        node_color=colori_nodi,
+        node_size=5200,
+        edgecolors="black",
+        linewidths=1.5,
     )
 
     nx.draw_networkx_edges(
@@ -51,14 +48,18 @@ def visualizza_topologia(grid, output_path="topologia_grid.png"):
         arrows=True,
         arrowsize=18,
         arrowstyle="-|>",
-        min_source_margin=22,
-        min_target_margin=22,
+        min_source_margin=42,
+        min_target_margin=42,
     )
+
+    # Il "_" diventa un a capo, cosi' i nomi stanno nei cerchi
+    etichette = {nome: nome.replace("_", "\n") for nome in grid.nodes}
 
     nx.draw_networkx_labels(
         grid,
+        labels=etichette,
         pos=posizioni,
-        font_size=8,
+        font_size=7,
         font_weight="bold",
         font_color="white",
     )

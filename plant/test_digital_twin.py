@@ -61,11 +61,11 @@ def test_valore_non_valido(): #Stesso principio: valore non valido, errore e ci 
     assert risposta["codice_errore"] == "VALORE_NON_VALIDO"
     assert twin.stato_nodi()["ospedale"] == "CHIUSO"
 
-def test_valore_lista(): #Valore che non è una stringa (lista) viene bloccato come campo mancante e poi ci si accerta che l'ospedale sia ancora alimentato
+def test_valore_lista(): #Valore che non è una stringa (lista) viene bloccato come campo non valido e poi ci si accerta che l'ospedale sia ancora alimentato
     twin = SmartGridTwin()
     risposta = twin.esegui_comando(comando("ospedale",valore = ["1"]))
     assert risposta["status"] == "ERROR"
-    assert risposta["codice_errore"] == "CAMPO_MANCANTE"
+    assert risposta["codice_errore"] == "CAMPO_NON_VALIDO"
     assert twin.stato_nodi()["ospedale"] == "CHIUSO"
 
 def test_nodo_inesistente(): #Se il nodo non esiste, viene mandato errore specifico e ci si accerta che nessun nodo venga toccato
@@ -87,6 +87,17 @@ def test_json_con_campi_extra(): #Se il json contiene campi extra, essi vengono 
     risposta = twin.processa_json('{"mittente": "x", "target": "sottostazione_nord", "azione": "TRIP_BREAKER", "valore": "1", "seq": 1 }')
     assert risposta["status"] == "SUCCESS"
     assert risposta["ospedale_alimentato"] is True
+
+def test_campo_assente(): #Se manca un campo, l'errore è CAMPO_MANCANTE e nessun nodo viene toccato
+    twin = SmartGridTwin()
+    risposta = twin.esegui_comando({"target": "ospedale", "azione": "TRIP_BREAKER"})
+    assert risposta["codice_errore"] == "CAMPO_MANCANTE"
+    assert twin.stato_nodi()["ospedale"] == "CHIUSO"
+
+def test_campo_tipo_sbagliato(): #Se un campo c'è ma non è testo (es. azione = 5), l'errore è CAMPO_NON_VALIDO
+    twin = SmartGridTwin()
+    risposta = twin.esegui_comando({"target": "ospedale", "azione": 5, "valore": "1"})
+    assert risposta["codice_errore"] == "CAMPO_NON_VALIDO"
 
 #--------TEST DI NORMALIZZAZIONE---------
 
@@ -119,7 +130,7 @@ def test_valore_bool_rifiutato():
         {"target": "sottostazione_nord", "azione": "TRIP_BREAKER", "valore": True}
     )
     assert risposta["status"] == "ERROR"
-    assert risposta["codice_errore"] == "CAMPO_MANCANTE"
+    assert risposta["codice_errore"] == "CAMPO_NON_VALIDO"
 
 #--------TEST DI ROBUSTEZZA---------
 
@@ -210,3 +221,9 @@ def test_risposta_contiene_parametri(): #I valori impostati compaiono nella risp
     twin = SmartGridTwin()
     risposta = twin.esegui_comando(comando("centrale", "SET_VOLTAGE", 20000))
     assert risposta["parametri"] == {"centrale": {"SET_VOLTAGE": 20000.0}}
+
+def test_parametri_nodo_spento_nascosti(): #Un nodo aperto non mostra i valori impostati prima
+    twin = SmartGridTwin()
+    twin.esegui_comando(comando("sottostazione_nord", "SET_VOLTAGE", 20000))
+    risposta = twin.esegui_comando(comando("sottostazione_nord"))  # apro il nodo
+    assert "sottostazione_nord" not in risposta["parametri"]
