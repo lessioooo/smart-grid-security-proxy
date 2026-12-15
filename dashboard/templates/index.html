@@ -1,101 +1,264 @@
 <!DOCTYPE html>
 <html lang="it">
 <head>
-  <meta charset="UTF-8">
-  <title>SCADA NIDS Dashboard</title>
-  <style>
-    body { font-family: sans-serif; margin: 2rem; background: #f4f4f4; color: #222; }
-    h1 { margin-bottom: 0.2rem; }
-    #stato { color: #666; margin-bottom: 1rem; }
-    table { border-collapse: collapse; width: 100%; background: white; }
-    th, td { padding: 8px 12px; border: 1px solid #ddd; text-align: left; }
-    th { background: #333; color: white; }
-    tr:nth-child(even) { background: #fafafa; }
-    #nodi { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; margin-bottom: 1.5rem; }
-    .nodo { padding: 12px; border-radius: 6px; color: white; }
-    .nodo.chiuso { background: #2e7d32; }
-    .nodo.aperto { background: #c62828; }
-    #ospedale { margin: 0.5rem 0 1rem; font-weight: bold; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCADA NIDS Dashboard</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --line: #2a313c;
+    --text: #e6edf3; --muted: #8b949e;
+    --ok: #2ea66f; --down: #e5484d; --warn: #f5a524; --info: #4c8dff; --idle: #4b5563;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; background: var(--bg); color: var(--text);
+         font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+  h1 { font-size: 1.3rem; margin: 0; letter-spacing: .5px; }
+  h2 { font-size: .8rem; margin: 0 0 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+  .pill { padding: 4px 12px; border-radius: 99px; font-size: .8rem; border: 1px solid var(--line); }
+  .pill.on { color: var(--ok); border-color: var(--ok); }
+  .pill.off { color: var(--down); border-color: var(--down); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  #banner { text-align: center; font-size: 1.1rem; font-weight: 700; padding: 14px; border-radius: 10px;
+            margin-bottom: 16px; border: 1px solid; letter-spacing: .5px; }
+  #banner.ok { color: var(--ok); border-color: var(--ok); background: #2ea66f18; }
+  #banner.down { color: var(--down); border-color: var(--down); background: #e5484d22; animation: pulsa 1s infinite; }
+  #banner.idle { color: var(--muted); border-color: var(--line); background: var(--panel); }
+  @keyframes pulsa { 50% { background: #e5484d55; } }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+  .card .n { font-size: 1.8rem; font-weight: 700; }
+  .card .l { color: var(--muted); font-size: .8rem; }
+  svg { width: 100%; height: auto; display: block; }
+  .arco { stroke-width: 3; fill: none; }
+  .arco.live { stroke: var(--ok); }
+  .arco.dead { stroke: var(--idle); stroke-dasharray: 6 6; }
+  .nodo circle.corpo { stroke-width: 3; stroke: #0d1117; }
+  .nodo.ok circle.corpo { fill: var(--ok); }
+  .nodo.down circle.corpo { fill: var(--down); }
+  .nodo.warn circle.corpo { fill: var(--warn); }
+  .nodo.idle circle.corpo { fill: var(--idle); }
+  .nodo text { fill: #fff; font-size: 12px; font-weight: 600; text-anchor: middle; }
+  .nodo text.sotto { fill: var(--down); font-size: 11px; }
+  .anello { fill: none; stroke: var(--info); stroke-width: 2; stroke-dasharray: 4 4; }
+  .legenda { display: flex; gap: 18px; flex-wrap: wrap; color: var(--muted); font-size: .8rem; margin-top: 10px; }
+  .legenda i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+  th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; font-size: .75rem; text-transform: uppercase; }
+  .badge { padding: 2px 10px; border-radius: 99px; font-size: .78rem; font-weight: 600; }
+  .badge.rosso { background: #e5484d33; color: var(--down); }
+  .badge.giallo { background: #f5a52433; color: var(--warn); }
+  .badge.viola { background: #a371f733; color: #c4a2ff; }
+  .badge.grigio { background: #4b556355; color: var(--muted); }
+  @media (max-width: 700px) { .cards { grid-template-columns: 1fr; } body { padding: 12px; } }
+</style>
 </head>
 <body>
-  <h1>Stato della rete</h1>
-  <div id="ospedale">Nessun dato: invia un comando dalla console</div>
-  <div id="nodi"></div>
-  <h1>NIDS - Allarmi</h1>
-  <div id="stato">Caricamento...</div>
+  <header>
+    <h1>SCADA · NIDS Dashboard</h1>
+    <span id="connessione" class="pill off">Connessione...</span>
+  </header>
 
-  <table>
-    <thead>
-      <tr>
-        <th>ID</th><th>Orario</th><th>IP sorgente</th>
-        <th>Target</th><th>Azione</th><th>Motivo</th>
-      </tr>
-    </thead>
-    <tbody id="corpo"></tbody>
-  </table>
+  <div id="banner" class="idle">In attesa di dati: invia un comando dalla console</div>
 
-  <script>
-    const CAMPI = ["id", "timestamp", "ip_sorgente", "target", "azione", "motivo"];
-    
-    async function aggiornaStato() {
-      try {
-        const risposta = await fetch("/api/stato");
-        const stato = await risposta.json();
-        const nodi = stato.stato_nodi;
+  <div class="cards">
+    <div class="panel card"><div class="n" id="c-allarmi">0</div><div class="l">Allarmi registrati</div></div>
+    <div class="panel card"><div class="n" id="c-scollegati">0</div><div class="l">Nodi scollegati</div></div>
+    <div class="panel card"><div class="n" id="c-senza">0</div><div class="l">Nodi senza alimentazione</div></div>
+  </div>
 
-        const contenitore = document.getElementById("nodi");
-        contenitore.innerHTML = "";
-        for (const nome in nodi) {
-          const scheda = document.createElement("div");
-          scheda.className = "nodo " + (nodi[nome] === "CHIUSO" ? "chiuso" : "aperto");
-          scheda.textContent = nome + ": " + nodi[nome];
-          contenitore.appendChild(scheda);
-        }
+  <div class="panel" style="margin-bottom:16px">
+    <h2>Topologia della rete</h2>
+    <svg id="rete" viewBox="0 0 1000 560" role="img" aria-label="Topologia della rete elettrica"></svg>
+    <div class="legenda">
+      <span><i style="background:var(--ok)"></i>Alimentato</span>
+      <span><i style="background:var(--warn)"></i>Collegato ma senza alimentazione</span>
+      <span><i style="background:var(--down)"></i>Scollegato (interruttore aperto)</span>
+      <span><i style="background:var(--idle)"></i>Nessun dato</span>
+    </div>
+  </div>
 
-        const ospedale = document.getElementById("ospedale");
-        if (stato.ospedale_alimentato === null) {
-          ospedale.textContent = "Nessun dato: invia un comando dalla console";
-        } else {
-          ospedale.textContent = "Ospedale: " +
-          (stato.ospedale_alimentato ? "ALIMENTATO" : "ISOLATO") +
-          " (aggiornato alle " + stato.aggiornato + ")";
-        }
-      } catch (errore) {
-        document.getElementById("ospedale").textContent = "Errore: server non raggiungibile";
-      }
-    }
-    aggiornaStato();
-    setInterval(aggiornaStato, 3000);
-    
-    
-    async function aggiorna() {
-      try {
-        const risposta = await fetch("/api/allarmi");
-        const allarmi = await risposta.json();
+  <div class="panel">
+    <h2>Allarmi del NIDS</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>ID</th><th>Orario</th><th>IP sorgente</th><th>Target</th><th>Azione</th><th>Motivo</th></tr></thead>
+        <tbody id="corpo"></tbody>
+      </table>
+    </div>
+  </div>
 
-        const corpo = document.getElementById("corpo");
-        corpo.innerHTML = "";
+<script>
+  const NS = "http://www.w3.org/2000/svg";
+  const R = 40;
+  const POS = {
+    centrale: [100, 280],
+    sottostazione_nord: [350, 170], sottostazione_sud: [350, 390],
+    cabina_residenziale: [650, 70], cabina_scolastica: [650, 170],
+    cabina_commerciale: [650, 390], cabina_sportiva: [650, 490],
+    ospedale: [900, 280]
+  };
+  const ARCHI = [
+    ["centrale", "sottostazione_nord"], ["centrale", "sottostazione_sud"],
+    ["sottostazione_nord", "cabina_residenziale"], ["sottostazione_nord", "cabina_scolastica"],
+    ["sottostazione_nord", "ospedale"],
+    ["sottostazione_sud", "cabina_commerciale"], ["sottostazione_sud", "cabina_sportiva"],
+    ["sottostazione_sud", "ospedale"]
+  ];
 
-        for (const allarme of allarmi) {
-          const riga = document.createElement("tr");
-          for (const campo of CAMPI) {
-            const cella = document.createElement("td");
-            cella.textContent = allarme[campo];
-            riga.appendChild(cella);
-          }
-          corpo.appendChild(riga);
-        }
+  const svg = document.getElementById("rete");
+  const elArchi = [];
+  const elNodi = {};
 
-        document.getElementById("stato").textContent =
-          allarmi.length + " allarmi - aggiornato alle " + new Date().toLocaleTimeString();
-      } catch (errore) {
-        document.getElementById("stato").textContent = "Errore: server non raggiungibile";
-      }
+  function el(tag, attrs, genitore) {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (genitore) genitore.appendChild(e);
+    return e;
+  }
+
+  function disegnaRete() {
+    const defs = el("defs", {}, svg);
+    for (const [id, colore] of [["freccia-live", "#2ea66f"], ["freccia-dead", "#4b5563"]]) {
+      const m = el("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5,
+                               markerWidth: 7, markerHeight: 7, orient: "auto" }, defs);
+      el("path", { d: "M0,0 L10,5 L0,10 z", fill: colore }, m);
     }
 
-    aggiorna();
-    setInterval(aggiorna, 3000);
-  </script>
+    for (const [a, b] of ARCHI) {
+      const [x1, y1] = POS[a], [x2, y2] = POS[b];
+      const d = Math.hypot(x2 - x1, y2 - y1);
+      const ux = (x2 - x1) / d, uy = (y2 - y1) / d;
+      const linea = el("line", {
+        x1: x1 + ux * (R + 4), y1: y1 + uy * (R + 4),
+        x2: x2 - ux * (R + 8), y2: y2 - uy * (R + 8), class: "arco dead"
+      }, svg);
+      elArchi.push({ a, b, linea });
+    }
+
+    for (const nome in POS) {
+      const [x, y] = POS[nome];
+      const g = el("g", { class: "nodo idle" }, svg);
+      if (nome === "ospedale") el("circle", { cx: x, cy: y, r: R + 8, class: "anello" }, g);
+      el("circle", { cx: x, cy: y, r: R, class: "corpo" }, g);
+      const righe = nome.split("_");
+      righe.forEach((riga, i) => {
+        const t = el("text", { x: x, y: y + 4 + (i - (righe.length - 1) / 2) * 15 }, g);
+        t.textContent = riga;
+      });
+      const sotto = el("text", { x: x, y: y + R + 18, class: "sotto" }, g);
+      elNodi[nome] = { g, sotto };
+    }
+  }
+
+  function aggiornaMappa(stato) {
+    const nodi = stato.stato_nodi || {};
+    const haDati = Object.keys(nodi).length > 0;
+
+    // Stessa logica del plant: l'energia passa solo attraverso nodi CHIUSI a partire dalla centrale
+    const alimentati = new Set();
+    if (haDati && nodi.centrale === "CHIUSO") {
+      alimentati.add("centrale");
+      const coda = ["centrale"];
+      while (coda.length) {
+        const n = coda.shift();
+        for (const [a, b] of ARCHI) {
+          if (a === n && nodi[b] === "CHIUSO" && !alimentati.has(b)) { alimentati.add(b); coda.push(b); }
+        }
+      }
+    }
+
+    let scollegati = 0, senza = 0;
+    for (const nome in elNodi) {
+      let classe = "idle", etichetta = "";
+      if (haDati) {
+        if (nodi[nome] === "APERTO") { classe = "down"; etichetta = "SCOLLEGATO"; scollegati++; }
+        else if (alimentati.has(nome)) { classe = "ok"; }
+        else { classe = "warn"; etichetta = "NO ALIMENTAZIONE"; senza++; }
+      }
+      elNodi[nome].g.setAttribute("class", "nodo " + classe);
+      elNodi[nome].sotto.textContent = etichetta;
+    }
+
+    for (const { a, b, linea } of elArchi) {
+      const viva = alimentati.has(a) && alimentati.has(b);
+      linea.setAttribute("class", "arco " + (viva ? "live" : "dead"));
+      linea.setAttribute("marker-end", "url(#freccia-" + (viva ? "live" : "dead") + ")");
+    }
+
+    document.getElementById("c-scollegati").textContent = scollegati;
+    document.getElementById("c-senza").textContent = senza;
+
+    const banner = document.getElementById("banner");
+    if (stato.ospedale_alimentato === null || stato.ospedale_alimentato === undefined) {
+      banner.className = "idle";
+      banner.textContent = "In attesa di dati: invia un comando dalla console";
+    } else if (stato.ospedale_alimentato) {
+      banner.className = "ok";
+      banner.textContent = "OSPEDALE ALIMENTATO · aggiornato alle " + stato.aggiornato;
+    } else {
+      banner.className = "down";
+      banner.textContent = "⚠ OSPEDALE ISOLATO · aggiornato alle " + stato.aggiornato;
+    }
+  }
+
+  function classeBadge(motivo) {
+    const m = String(motivo).toLowerCase();
+    if (m.includes("bannat") || m.includes("fisic") || m.includes("malevol")) return "rosso";
+    if (m.includes("rate")) return "giallo";
+    if (m.includes("hmac") || m.includes("firma")) return "viola";
+    return "grigio";
+  }
+
+  function aggiornaAllarmi(allarmi) {
+    document.getElementById("c-allarmi").textContent = allarmi.length;
+    const corpo = document.getElementById("corpo");
+    corpo.innerHTML = "";
+    if (allarmi.length === 0) {
+      const riga = document.createElement("tr");
+      const cella = document.createElement("td");
+      cella.colSpan = 6;
+      cella.textContent = "Nessun allarme registrato";
+      riga.appendChild(cella);
+      corpo.appendChild(riga);
+      return;
+    }
+    for (const a of allarmi) {
+      const riga = document.createElement("tr");
+      for (const campo of ["id", "timestamp", "ip_sorgente", "target", "azione"]) {
+        const cella = document.createElement("td");
+        cella.textContent = a[campo];
+        riga.appendChild(cella);
+      }
+      const cm = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = "badge " + classeBadge(a.motivo);
+      badge.textContent = a.motivo;
+      cm.appendChild(badge);
+      riga.appendChild(cm);
+      corpo.appendChild(riga);
+    }
+  }
+
+  async function aggiorna() {
+    const pill = document.getElementById("connessione");
+    try {
+      const [rs, ra] = await Promise.all([fetch("/api/stato"), fetch("/api/allarmi")]);
+      aggiornaMappa(await rs.json());
+      aggiornaAllarmi(await ra.json());
+      pill.className = "pill on";
+      pill.textContent = "● Online · " + new Date().toLocaleTimeString("it-IT");
+    } catch (errore) {
+      pill.className = "pill off";
+      pill.textContent = "● Server non raggiungibile";
+    }
+  }
+
+  disegnaRete();
+  aggiorna();
+  setInterval(aggiorna, 3000);
+</script>
 </body>
 </html>
