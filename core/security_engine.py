@@ -21,7 +21,7 @@ REGOLE_ELETTRICHE = {
 
 # Dizionario delle zone intoccabili basato sulla topologia a 9 nodi
 REGOLE_TOPOLOGICHE = {
-    "ospedale": ["TRIP_BREAKER", "SHUTDOWN", "OFF", "DISCONNECT"],
+    "ospedale": ["SHUTDOWN", "OFF", "DISCONNECT"],
     "centrale": ["SHUTDOWN", "OFF", "HALT"],
     "sottostazione_nord": ["SHUTDOWN", "OFF"],
     "sottostazione_sud": ["SHUTDOWN", "OFF"]
@@ -150,12 +150,12 @@ def is_ip_banned(ip): # controlla se l'IP è bannato
 def load_dinamic_signatures():  # funzione che carica le firme malevole da fonti esterne
     print("[*] Caricamento firme malevole dinamiche...")
     url_minacce = [
-        # SQL Injection (database) - 'quick' con la 'q' minuscola (GitHub è case-sensitive)
-        "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Fuzzing/SQLi/quick-SQLi.txt",
-        # Command Injection (sistemi operativi Linux/Windows) - corretto 'commmon' -> 'commix'
+        # SQL Injection 
+        "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Fuzzing/Databases/SQLi/quick-SQLi.txt",
+        # Command Injection
         "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Fuzzing/command-injection-commix.txt",
-        # Local File Inclusion / Path Traversal (es. ../../ cartelle)
-        "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Fuzzing/LFI/LFI-gracefulsecurity-linux.txt"
+        # Local File Inclusion / Path Traversal
+        "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Fuzzing/LFI/LFI-Jhaddix.txt",
     ]
     FIRME_MALEVOLE.clear()
 
