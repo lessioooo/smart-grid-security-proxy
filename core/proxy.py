@@ -15,9 +15,15 @@ from security_engine import (
     is_azione_bannata,
     is_pacchetto_autentico,
 )
+from topologia import (
+    NODI,
+    CHIUSO,
+    APERTO,
+    ospedale_alimentato,
+)
 from logger import log_allarme
 
-# Configurazione rete: usa le variabili d'ambiente in Docker, altrimenti fallback locale
+# configurazione rete: usa le variabili d'ambiente in Docker, altrimenti fallback locale
 HOST = os.getenv("PROXY_HOST", "127.0.0.1")
 PORT = int(os.getenv("PROXY_PORT", 5000))
 PLANT_HOST = os.getenv("PLANT_HOST", "127.0.0.1")
@@ -25,6 +31,63 @@ PLANT_PORT = int(os.getenv("PLANT_PORT", 5001))
 
 RATE_LIMIT = 1.0
 IP_TRACKER = {}
+
+# copia locale dello stato degli interruttori, aggiornata dalle risposte del plant
+STATO_NODI = {n: CHIUSO for n in NODI}
+LOCK_TOPOLOGIA = threading.Lock()  # protegge "controllo + inoltro + aggiornamento"
+
+
+def inoltra_al_plant(dati_ridotti):
+    # apre la connessione verso il plant, invia il comando e restituisce i byte di risposta.
+    dati_per_plant = (json.dumps(dati_ridotti) + "\n").encode('utf-8')
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(5.0)
+        s.connect((PLANT_HOST, PLANT_PORT))
+        s.sendall(dati_per_plant)
+        risposta = b""
+        while len(risposta) < 4096:
+            chunk = s.recv(1024)
+            if not chunk:
+                break
+            risposta += chunk
+            if b"\n" in chunk:
+                break
+    return risposta
+
+
+def aggiorna_stato_da_risposta(risposta):
+    # allinea la copia locale allo stato reale comunicato dal plant. Va chiamata sotto LOCK_TOPOLOGIA.
+    try:
+        risp = json.loads(risposta.decode('utf-8'))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(risp, dict) or risp.get("status") != "SUCCESS":
+        return risp if isinstance(risp, dict) else None
+    stato = risp.get("stato_nodi")
+    if isinstance(stato, dict) and set(stato) == set(NODI):
+        STATO_NODI.clear()
+        STATO_NODI.update(stato)
+    return risp
+
+
+def isolerebbe_ospedale(target, valore):
+    # simula l'apertura (valore 1) e dice se l'ospedale resterebbe senza percorso. Chiusure sempre ammesse.
+    if valore != 1.0 or target not in STATO_NODI:
+        return False
+    simulato = dict(STATO_NODI)
+    simulato[target] = APERTO
+    return not ospedale_alimentato(simulato)
+
+
+def sincronizza_stato():
+    # all'avvio legge lo stato reale del plant. Usa una chiusura della centrale (nessun effetto se già chiusa).
+    try:
+        with LOCK_TOPOLOGIA:
+            risposta = inoltra_al_plant({"target": "centrale", "azione": "TRIP_BREAKER", "valore": 0})
+            aggiorna_stato_da_risposta(risposta)
+        print("[*] Stato degli interruttori sincronizzato con il plant.")
+    except Exception as e:
+        print(f"[!] Sincronizzazione stato fallita ({e}): si assume tutto CHIUSO.")
 
 
 def connection_handler(client_socket, address):
@@ -93,7 +156,7 @@ def connection_handler(client_socket, address):
         if is_payload_malicious(valore):
             print(f"[!] Payload malevolo rilevato da {ip_source}. Connessione terminata.")
             log_allarme(ip_source, target, azione, "Payload malevolo")
-            client_socket.sendall("[!] Payload malevolo rilevato da {ip_source}. Connessione terminata.".format(ip_source=ip_source).encode('utf-8'))
+            client_socket.sendall(f"[!] Payload malevolo rilevato da {ip_source}. Connessione terminata.".encode('utf-8'))
             return
 
         if not valida_regola_fisica(azione, valore):
@@ -108,30 +171,32 @@ def connection_handler(client_socket, address):
             client_socket.sendall(f"[!] Tentativo di azione bannata (Azione: {azione}, Target: {target}).".encode('utf-8'))
             return
 
-        print(f"[+] Pacchetto da {mittente} sicuro. Aperta connessione verso il plant.")
-
-        # Costruisco un nuovo JSON ridotto con solo i campi necessari per il plant, terminato da \n
         dati_ridotti = {
             "target": target,
             "azione": azione,
             "valore": valore,
         }
-        dati_per_plant = (json.dumps(dati_ridotti) + "\n").encode('utf-8')
+        target_nodo = target.lower()
 
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as simulatore_socket:
-            simulatore_socket.settimeout(5.0)
-            simulatore_socket.connect((PLANT_HOST, PLANT_PORT))
-            simulatore_socket.sendall(dati_per_plant)
-
-            # Leggo a pezzi finché non arriva \n, si raggiunge il limite di 4096 byte o il plant chiude
-            risposta_simulatore = b""
-            while len(risposta_simulatore) < 4096:
-                chunk = simulatore_socket.recv(1024)
-                if not chunk:
-                    break
-                risposta_simulatore += chunk
-                if b"\n" in chunk:
-                    break
+        if azione == "TRIP_BREAKER":
+            # nessun altro trip può inserirsi tra simulazione e inoltro
+            with LOCK_TOPOLOGIA:
+                if isolerebbe_ospedale(target_nodo, valore):
+                    print(f"[!] BLOCCO N-1: il comando su {target} isolerebbe l'ospedale.")
+                    log_allarme(ip_source, target, azione, "Isolamento ospedale negato (violazione N-1)")
+                    client_socket.sendall(
+                        f"[!] BLOCCO SAFETY: il comando su {target} isolerebbe l'ospedale.".encode('utf-8')
+                    )
+                    return
+                print(f"[+] Pacchetto da {mittente} sicuro. Aperta connessione verso il plant.")
+                risposta_simulatore = inoltra_al_plant(dati_ridotti)
+                risp = aggiorna_stato_da_risposta(risposta_simulatore)
+            # se nonostante tutto l'ospedale è spento, allarme critico
+            if risp and risp.get("status") == "SUCCESS" and risp.get("ospedale_alimentato") is False:
+                log_allarme(ip_source, target, azione, "CRITICO: ospedale non alimentato dopo il comando")
+        else:
+            print(f"[+] Pacchetto da {mittente} sicuro. Aperta connessione verso il plant.")
+            risposta_simulatore = inoltra_al_plant(dati_ridotti)
 
         # Rimando la risposta indietro al mittente che ha iniziato la comunicazione
         client_socket.sendall(risposta_simulatore)
@@ -176,5 +241,6 @@ if __name__ == "__main__":
     load_dinamic_signatures()  # Carica le firme malevole dinamiche all'avvio
     thread_ip = threading.Thread(target=refresh_banned_ips, daemon=True)  # Thread per aggiornare gli IP bannati
     thread_ip.start()
+    sincronizza_stato()  # Allinea lo stato locale degli interruttori con il plant
 
     start_nids()
