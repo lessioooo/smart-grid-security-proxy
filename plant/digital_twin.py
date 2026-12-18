@@ -18,7 +18,8 @@ LIMITI_PARAMETRI = {
 }
 VALORI_BREAKER = {"0": CHIUSO, "1": APERTO}
 
-HOST = "0.0.0.0"
+# Default locale (blindato). In Docker si imposta PLANT_HOST=0.0.0.0 nel docker-compose.yml
+HOST = os.environ.get("PLANT_HOST", "127.0.0.1")
 PORTA = 5001
 
 #Legge dalla variabile d'ambiente IP_CONSENTITI l'elenco degli IP ammessi, se la variabile non esiste, ammette solo la macchina locale ("127.0.0.1").
@@ -203,7 +204,7 @@ def gestisci_client(conn, addr, twin):
 
         logging.info("[TX] a=%s esito=%s", addr[0], risposta.get("codice_errore", risposta["status"])) #TRANSMITTED: Registro l'esito della risposta (codice_errore o SUCCESS) e l'IP del client
         try:
-            conn.sendall(json.dumps(risposta).encode("utf-8")) #Dizionario -> testo JSON -> byte
+            conn.sendall((json.dumps(risposta) + "\n").encode("utf-8")) #Dizionario -> testo JSON -> byte
         except OSError:
             pass  # Il client ha gia' chiuso
 
