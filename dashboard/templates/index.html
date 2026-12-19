@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Grid Security</title>
+<style>
+  :root {
+    --bg: #0a111f; --panel: #101a2e; --line: #1f2d4a; --grid: rgba(90, 130, 200, .07);
+    --text: #e8eefc; --muted: #8da0c4;
+    --live: #3ddc97; --cut: #ff5d6c; --warn: #ffb84d; --info: #5aa9ff; --idle: #4a5a7d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: clamp(14px, 2.2vw, 28px);
+    background: var(--bg); color: var(--text);
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  .wrap { max-width: 1600px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
+  h1 { font-size: 1.5rem; font-weight: 650; margin: 0; letter-spacing: -.2px; }
+  header p { margin: 4px 0 0; color: var(--muted); font-size: .92rem; }
+  h2 { font-size: 1rem; font-weight: 600; margin: 0 0 14px; }
+  .pill { padding: 5px 14px; border-radius: 99px; font-size: .82rem; border: 1px solid var(--line); background: var(--panel); }
+  .pill::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: currentColor; }
+  .pill.on { color: var(--live); }
+  .pill.off { color: var(--cut); }
+
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+
+  #banner {
+    display: flex; align-items: center; gap: 16px; padding: 16px 20px;
+    border-radius: 14px; border: 1px solid var(--line); margin-bottom: 14px; background: var(--panel);
+  }
+  #banner .spia { width: 14px; height: 14px; border-radius: 50%; flex: none; background: var(--idle); }
+  #banner .testi { flex: 1; min-width: 0; }
+  #b-titolo { font-size: 1.35rem; font-weight: 650; }
+  #b-sotto { color: var(--muted); font-size: .9rem; margin-top: 2px; }
+  #b-ora { color: var(--muted); font-size: .85rem; white-space: nowrap; }
+  #banner.ok { border-color: #2b6f55; background: #3ddc9712; }
+  #banner.ok .spia { background: var(--live); box-shadow: 0 0 12px var(--live); }
+  #banner.ok #b-titolo { color: var(--live); }
+  #banner.down { border-color: var(--cut); background: #ff5d6c1c; animation: allerta 1.2s ease-in-out infinite; }
+  #banner.down .spia { background: var(--cut); box-shadow: 0 0 12px var(--cut); }
+  #banner.down #b-titolo { color: var(--cut); }
+  @keyframes allerta { 50% { box-shadow: 0 0 0 4px #ff5d6c33; } }
+
+  .stats { display: flex; margin-bottom: 14px; padding: 0; }
+  .stats > div { flex: 1; padding: 14px 20px; }
+  .stats > div + div { border-left: 1px solid var(--line); }
+  .stats .n { font-size: 1.7rem; font-weight: 650; line-height: 1.1; }
+  .stats .n.alert { color: var(--warn); }
+  .stats .l { color: var(--muted); font-size: .84rem; margin-top: 2px; }
+
+  .main { display: grid; grid-template-columns: 1fr; gap: 14px; }
+  @media (min-width: 1100px) { .main { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); align-items: start; } }
+
+  .mappa {
+    background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+  svg { width: 100%; height: auto; display: block; }
+  .arco { fill: none; stroke-width: 3; stroke-linecap: round; }
+  .arco.live { stroke: var(--live); stroke-dasharray: 9 9; animation: flusso .9s linear infinite; }
+  .arco.dead { stroke: #33405f; stroke-dasharray: 2 8; }
+  @keyframes flusso { to { stroke-dashoffset: -18; } }
+
+  .nodo { --f: #1a2338; --s: var(--idle); --t: #9fb0d0; }
+  .nodo.ok   { --f: #0f3a2e; --s: var(--live); --t: #d9fbe9; filter: drop-shadow(0 0 9px rgba(61, 220, 151, .35)); }
+  .nodo.down { --f: #3d1420; --s: var(--cut);  --t: #ffd9de; filter: drop-shadow(0 0 9px rgba(255, 93, 108, .4)); }
+  .nodo.warn { --f: #3d2c0f; --s: var(--warn); --t: #ffeccc; }
+  .nodo circle.corpo { fill: var(--f); stroke: var(--s); stroke-width: 3; }
+  .nodo text { text-anchor: middle; }
+  .nodo text.nome { fill: var(--t); font-size: 11px; font-weight: 600; letter-spacing: .1px; }
+  .nodo text.sotto { fill: var(--s); font-size: 11px; font-weight: 600; }
+  .anello { fill: none; stroke: var(--info); stroke-width: 2; stroke-dasharray: 4 5; }
+
+  .legenda { display: flex; gap: 8px 20px; flex-wrap: wrap; color: var(--muted); font-size: .82rem; margin-top: 8px; }
+  .legenda i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px; }
+  .legenda i.anello-l { background: none; border: 2px dashed var(--info); width: 12px; height: 12px; }
+
+  .tabella { max-height: 720px; overflow: auto; border-radius: 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: .86rem; }
+  th, td { padding: 9px 12px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line); }
+  th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: 600; font-size: .8rem; z-index: 1; }
+  td.vuoto { color: var(--muted); white-space: normal; padding: 22px 12px; }
+  tr.nuovo td { animation: nuovaRiga 2.6s ease-out; }
+  @keyframes nuovaRiga { from { background: #ff5d6c45; } to { background: transparent; } }
+  .badge { padding: 3px 10px; border-radius: 99px; font-size: .78rem; font-weight: 600; }
+  .badge.rosso { background: #ff5d6c26; color: #ff8793; }
+  .badge.giallo { background: #ffb84d26; color: var(--warn); }
+  .badge.viola { background: #a371f730; color: #c9aaff; }
+  .badge.grigio { background: #4a5a7d40; color: var(--muted); }
+
+  @media (max-width: 700px) {
+    .stats { flex-direction: column; }
+    .stats > div + div { border-left: 0; border-top: 1px solid var(--line); }
+    #b-titolo { font-size: 1.1rem; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .arco.live, #banner.down, tr.nuovo td { animation: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Smart Grid Security</h1>
+      <p>Stato della rete elettrica e allarmi del sistema di rilevamento intrusioni</p>
+    </div>
+    <span id="connessione" class="pill off">Connessione in corso</span>
+  </header>
+
+  <section id="banner" class="idle" role="status" aria-live="polite">
+    <span class="spia" aria-hidden="true"></span>
+    <div class="testi">
+      <div id="b-titolo">In attesa di dati</div>
+      <div id="b-sotto">Invia un comando dalla console per vedere lo stato della rete.</div>
+    </div>
+    <div id="b-ora"></div>
+  </section>
+
+  <section class="panel stats">
+    <div><div class="n" id="c-allarmi">0</div><div class="l">Allarmi recenti</div></div>
+    <div><div class="n" id="c-scollegati">0</div><div class="l">Nodi scollegati</div></div>
+    <div><div class="n" id="c-senza">0</div><div class="l">Nodi senza alimentazione</div></div>
+  </section>
+
+  <div class="main">
+    <section class="panel mappa">
+      <h2>Topologia della rete</h2>
+      <svg id="rete" viewBox="0 0 1000 640" role="img" aria-label="Topologia della rete elettrica"></svg>
+      <div class="legenda">
+        <span><i style="background:var(--live)"></i>Alimentato</span>
+        <span><i style="background:var(--warn)"></i>Collegato ma senza alimentazione</span>
+        <span><i style="background:var(--cut)"></i>Scollegato (interruttore aperto)</span>
+        <span><i style="background:var(--idle)"></i>Nessun dato</span>
+        <span><i class="anello-l"></i>Struttura critica</span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Allarmi del NIDS</h2>
+      <div class="tabella">
+        <table>
+          <thead><tr><th>ID</th><th>Orario</th><th>IP sorgente</th><th>Target</th><th>Azione</th><th>Motivo</th></tr></thead>
+          <tbody id="corpo"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+  const NS = "http://www.w3.org/2000/svg";
+  const R = 54;
+  const POS = {
+    centrale: [100, 310],
+    sottostazione_nord: [360, 185], sottostazione_sud: [360, 435],
+    cabina_residenziale: [690, 70], cabina_scolastica: [690, 200],
+    cabina_commerciale: [690, 420], cabina_sportiva: [690, 550],
+    ospedale: [910, 310]
+  };
+  const ARCHI = [
+    ["centrale", "sottostazione_nord"], ["centrale", "sottostazione_sud"],
+    ["sottostazione_nord", "cabina_residenziale"], ["sottostazione_nord", "cabina_scolastica"],
+    ["sottostazione_nord", "ospedale"],
+    ["sottostazione_sud", "cabina_commerciale"], ["sottostazione_sud", "cabina_sportiva"],
+    ["sottostazione_sud", "ospedale"]
+  ];
+
+  const svg = document.getElementById("rete");
+  const elArchi = [];
+  const elNodi = {};
+
+  function el(tag, attrs, genitore) {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (genitore) genitore.appendChild(e);
+    return e;
+  }
+
+  // "cabina_residenziale" -> ["Cabina", "Residenziale"]
+  const parole = nome => nome.split("_").map(p => p.charAt(0).toUpperCase() + p.slice(1));
+
+  function disegnaRete() {
+    const defs = el("defs", {}, svg);
+    for (const [id, colore] of [["freccia-live", "#3ddc97"], ["freccia-dead", "#3a4868"]]) {
+      const m = el("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5,
+                               markerWidth: 6, markerHeight: 6, orient: "auto" }, defs);
+      el("path", { d: "M0,0 L10,5 L0,10 z", fill: colore }, m);
+    }
+
+    for (const [a, b] of ARCHI) {
+      const [x1, y1] = POS[a], [x2, y2] = POS[b];
+      const d = Math.hypot(x2 - x1, y2 - y1);
+      const ux = (x2 - x1) / d, uy = (y2 - y1) / d;
+      const linea = el("line", {
+        x1: x1 + ux * (R + 4), y1: y1 + uy * (R + 4),
+        x2: x2 - ux * (R + 10), y2: y2 - uy * (R + 10),
+        class: "arco dead", "marker-end": "url(#freccia-dead)"
+      }, svg);
+      elArchi.push({ a, b, linea });
+    }
+
+    for (const nome in POS) {
+      const [x, y] = POS[nome];
+      const g = el("g", { class: "nodo idle" }, svg);
+      if (nome === "ospedale") el("circle", { cx: x, cy: y, r: R + 9, class: "anello" }, g);
+      el("circle", { cx: x, cy: y, r: R, class: "corpo" }, g);
+      const righe = parole(nome);
+      righe.forEach((riga, i) => {
+        const t = el("text", { x: x, y: y + 4 + (i - (righe.length - 1) / 2) * 14, class: "nome" }, g);
+        t.textContent = riga;
+      });
+      const sotto = el("text", { x: x, y: y + R + 17, class: "sotto" }, g);
+      elNodi[nome] = { g, sotto };
+    }
+  }
+
+  function aggiornaMappa(stato) {
+    const nodi = stato.stato_nodi || {};
+    const haDati = Object.keys(nodi).length > 0;
+
+    // Stessa regola del plant: l'energia passa solo da nodi CHIUSI, a partire dalla centrale
+    const alimentati = new Set();
+    if (haDati && nodi.centrale === "CHIUSO") {
+      alimentati.add("centrale");
+      const coda = ["centrale"];
+      while (coda.length) {
+        const n = coda.shift();
+        for (const [a, b] of ARCHI) {
+          if (a === n && nodi[b] === "CHIUSO" && !alimentati.has(b)) { alimentati.add(b); coda.push(b); }
+        }
+      }
+    }
+
+    let scollegati = 0, senza = 0;
+    for (const nome in elNodi) {
+      let classe = "idle", etichetta = "";
+      if (haDati) {
+        if (nodi[nome] === "APERTO") { classe = "down"; etichetta = "Scollegato"; scollegati++; }
+        else if (alimentati.has(nome)) { classe = "ok"; }
+        else { classe = "warn"; etichetta = "Senza alimentazione"; senza++; }
+      }
+      elNodi[nome].g.setAttribute("class", "nodo " + classe);
+      elNodi[nome].sotto.textContent = etichetta;
+    }
+
+    for (const { a, b, linea } of elArchi) {
+      const viva = alimentati.has(a) && alimentati.has(b);
+      linea.setAttribute("class", "arco " + (viva ? "live" : "dead"));
+      linea.setAttribute("marker-end", "url(#freccia-" + (viva ? "live" : "dead") + ")");
+    }
+
+    const cs = document.getElementById("c-scollegati");
+    const cn = document.getElementById("c-senza");
+    cs.textContent = scollegati; cs.className = "n" + (scollegati ? " alert" : "");
+    cn.textContent = senza;      cn.className = "n" + (senza ? " alert" : "");
+
+    const banner = document.getElementById("banner");
+    const titolo = document.getElementById("b-titolo");
+    const sotto = document.getElementById("b-sotto");
+    const ora = document.getElementById("b-ora");
+    if (stato.ospedale_alimentato === null || stato.ospedale_alimentato === undefined) {
+      banner.className = "idle";
+      titolo.textContent = "In attesa di dati";
+      sotto.textContent = "Invia un comando dalla console per vedere lo stato della rete.";
+      ora.textContent = "";
+    } else if (stato.ospedale_alimentato) {
+      banner.className = "ok";
+      titolo.textContent = "Ospedale alimentato";
+      sotto.textContent = "Esiste un percorso di alimentazione dalla centrale.";
+      ora.textContent = "Aggiornato alle " + stato.aggiornato;
+    } else {
+      banner.className = "down";
+      titolo.textContent = "Ospedale isolato";
+      sotto.textContent = "Nessun percorso collega la centrale all’ospedale.";
+      ora.textContent = "Aggiornato alle " + stato.aggiornato;
+    }
+  }
+
+  function classeBadge(motivo) {
+    const m = String(motivo).toLowerCase();
+    if (m.includes("bannat") || m.includes("fisic") || m.includes("malevol")) return "rosso";
+    if (m.includes("rate")) return "giallo";
+    if (m.includes("hmac") || m.includes("firma")) return "viola";
+    return "grigio";
+  }
+
+  let giaViste = null; // id degli allarmi già mostrati: serve a evidenziare quelli nuovi
+
+  function aggiornaAllarmi(allarmi) {
+    document.getElementById("c-allarmi").textContent = allarmi.length;
+    const corpo = document.getElementById("corpo");
+
+    const nuovi = new Set();
+    if (giaViste !== null) {
+      for (const a of allarmi) if (!giaViste.has(a.id)) nuovi.add(a.id);
+    }
+    giaViste = new Set(allarmi.map(a => a.id));
+
+    corpo.innerHTML = "";
+    if (allarmi.length === 0) {
+      const riga = document.createElement("tr");
+      const cella = document.createElement("td");
+      cella.colSpan = 6;
+      cella.className = "vuoto";
+      cella.textContent = "Nessun allarme registrato. Compariranno qui quando il proxy blocca un comando.";
+      riga.appendChild(cella);
+      corpo.appendChild(riga);
+      return;
+    }
+    for (const a of allarmi) {
+      const riga = document.createElement("tr");
+      if (nuovi.has(a.id)) riga.className = "nuovo";
+      for (const campo of ["id", "timestamp", "ip_sorgente", "target", "azione"]) {
+        const cella = document.createElement("td");
+        cella.textContent = a[campo];
+        riga.appendChild(cella);
+      }
+      const cm = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = "badge " + classeBadge(a.motivo);
+      badge.textContent = a.motivo;
+      cm.appendChild(badge);
+      riga.appendChild(cm);
+      corpo.appendChild(riga);
+    }
+  }
+
+  async function aggiorna() {
+    const pill = document.getElementById("connessione");
+    try {
+      const [rs, ra] = await Promise.all([fetch("/api/stato"), fetch("/api/allarmi")]);
+      aggiornaMappa(await rs.json());
+      aggiornaAllarmi(await ra.json());
+      pill.className = "pill on";
+      pill.textContent = "Connesso, " + new Date().toLocaleTimeString("it-IT");
+    } catch (errore) {
+      pill.className = "pill off";
+      pill.textContent = "Server non raggiungibile";
+    }
+  }
+
+  disegnaRete();
+  aggiorna();
+  setInterval(aggiorna, 3000);
+</script>
+</body>
+</html>
