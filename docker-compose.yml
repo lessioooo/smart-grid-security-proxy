@@ -23,10 +23,32 @@ services:
       PROXY_PORT: "5000"
       PLANT_HOST: "172.28.0.20"
       PLANT_PORT: "5001"
+    # Il logger crea nids_log.db nella cartella di lavoro: la spostiamo nel
+    # volume condiviso con la dashboard, senza modificare il codice del logger.
+    working_dir: /data
+    command: ["python", "/app/proxy.py"]
+    volumes:
+      - dati_nids:/data
     networks:
       rete_it: {}
       rete_ot:
         ipv4_address: 172.28.0.10
+
+  dashboard:
+    build: ./dashboard
+    container_name: smartgrid_dashboard
+    depends_on:
+      - proxy
+    environment:
+      NIDS_DB: "/data/nids_log.db"
+    # Solo in lettura: la dashboard non deve poter modificare gli allarmi.
+    volumes:
+      - dati_nids:/data:ro
+    # Pubblicata solo su localhost: l'endpoint di stato non ha autenticazione.
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      rete_it: {}
 
 networks:
   rete_it:
@@ -37,3 +59,6 @@ networks:
     ipam:
       config:
         - subnet: 172.28.0.0/24
+
+volumes:
+  dati_nids:

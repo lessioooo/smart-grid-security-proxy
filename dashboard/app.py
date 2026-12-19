@@ -8,7 +8,7 @@ app = Flask(__name__)
 
 # Il database lo crea il proxy nella radice della repo
 RADICE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DB_FILE = os.path.join(RADICE, "nids_log.db")
+DB_FILE = os.environ.get("NIDS_DB", os.path.join(RADICE, "nids_log.db"))
 STATO = {"stato_nodi": {}, "ospedale_alimentato": None, "aggiornato": None}
 
 
@@ -63,4 +63,8 @@ def aggiorna_stato():
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=8000, debug=True)
+    app.run(
+        host=os.environ.get("DASHBOARD_HOST", "127.0.0.1"),
+        port=8000,
+        debug=os.environ.get("DASHBOARD_DEBUG", "1") == "1",
+    )
