@@ -24,6 +24,14 @@ COMANDI = {
           "target": "ospedale", "azione": "TRIP_BREAKER", "valore": "1"},
     "5": {"descrizione": "Ricollega cabina residenziale",
           "target": "cabina_residenziale", "azione": "TRIP_BREAKER", "valore": "0"},
+    "6": {"descrizione": "[TEST] Stacca sottostazione nord",
+          "target": "sottostazione_nord", "azione": "TRIP_BREAKER", "valore": "1"},
+    "7": {"descrizione": "[TEST] Stacca sottostazione sud",
+          "target": "sottostazione_sud", "azione": "TRIP_BREAKER", "valore": "1"},
+    "8": {"descrizione": "Ricollega sottostazione nord",
+          "target": "sottostazione_nord", "azione": "TRIP_BREAKER", "valore": "0"},
+    "9": {"descrizione": "Ricollega sottostazione sud",
+          "target": "sottostazione_sud", "azione": "TRIP_BREAKER", "valore": "0"},
 }
 
 
