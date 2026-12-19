@@ -1,0 +1,39 @@
+services:
+  plant:
+    build: ./plant
+    container_name: smartgrid_plant
+    environment:
+      IP_CONSENTITI: "172.28.0.10"
+      PLANT_HOST: "0.0.0.0"
+    networks:
+      rete_ot:
+        ipv4_address: 172.28.0.20
+
+  proxy:
+    build: ./core
+    container_name: smartgrid_proxy
+    depends_on:
+      - plant
+    env_file:
+      - ./.env
+    ports:
+      - "5000:5000"
+    environment:
+      PROXY_HOST: "0.0.0.0"
+      PROXY_PORT: "5000"
+      PLANT_HOST: "172.28.0.20"
+      PLANT_PORT: "5001"
+    networks:
+      rete_it: {}
+      rete_ot:
+        ipv4_address: 172.28.0.10
+
+networks:
+  rete_it:
+    driver: bridge
+  rete_ot:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
