@@ -1,22 +1,9 @@
 """
 EDGE-CASE LOGIC TEST - collaudo della logica di stato sul proxy NIDS (127.0.0.1:5000)
 
-Formato messaggio attuale (confermato dal gruppo):
-{
-    "mittente": "...",
-    "target": "...",
-    "azione": "...",
-    "valore": "...",
-    "timestamp": "1731581400.0",   <- stringa, non numero
-    "seq": 1,                       <- numero intero
-    "firma": "..."                  <- firma calcolata con la chiave segreta
-}
-
-NOTA SULLA FIRMA: senza la chiave segreta non possiamo calcolare una
-firma valida (ed è corretto che sia così: il tester esterno non deve
-averla). Qui mandiamo un placeholder ("firmaProva") per vedere se il
-sistema la verifica davvero o se la ignora - è un test di sicurezza
-valido in sé: una firma non valida DEVE essere rifiutata.
+Il proxy inoltra la risposta del Twin, che e' un JSON con un campo
+"status" ("SUCCESS" o "ERROR"), non piu' il testo "Risposta dal plant".
+accettato() ora legge davvero quel campo.
 """
 
 import socket
@@ -27,7 +14,8 @@ from firma import costruisci_messaggio, prossimo_seq, timestamp_attuale
 HOST = "127.0.0.1"
 PORT = 5000
 
-MITTENTE = "cabina_residenziale"   # <-- deve essere una chiave di MAPPA_CHIAVI in firma_utils.py
+MITTENTE = "cabina_residenziale"
+NODO_DI_PROVA = "cabina_residenziale"   # nodo reale, non "nodo1"
 
 RANGE = {
     "SET_FREQUENCY": (49.5, 50.5),
@@ -54,7 +42,19 @@ def invia(messaggio, timeout=3):
 
 
 def accettato(risposta):
-    return risposta is not None and "Risposta dal plant" in risposta
+    """
+    True solo se il Twin ha risposto con status SUCCESS. Il proxy puo'
+    rispondere anche con del testo semplice (rifiuti suoi, non JSON):
+    in quel caso json.loads fallisce e consideriamo il messaggio non
+    accettato.
+    """
+    if not risposta:
+        return False
+    try:
+        dati = json.loads(risposta)
+    except ValueError:
+        return False
+    return isinstance(dati, dict) and dati.get("status") == "SUCCESS"
 
 
 def stampa_esito(etichetta, risposta):
@@ -65,17 +65,14 @@ def stampa_esito(etichetta, risposta):
 
 
 # ======================================================================
-# PARTE 0: controllo di sanita'. Una firma palesemente sbagliata deve
-# essere SEMPRE respinta, e una firma calcolata correttamente deve
-# essere accettata (se il resto del messaggio e' valido). Verifichiamo
-# entrambe le cose prima di fidarci del resto dei test.
+# PARTE 0: sanity check sulla firma
 # ======================================================================
 
 def test_sanita_firma():
     print("--- PARTE 0: sanity check sulla firma ---")
 
     msg_sbagliato = costruisci_messaggio(
-        MITTENTE, target="nodo1", azione="SET_VOLTAGE", valore="20000",
+        MITTENTE, target=NODO_DI_PROVA, azione="SET_VOLTAGE", valore="20000",
         firma_forzata="firmaSbagliataApposta",
     )
     r = invia(msg_sbagliato)
@@ -86,7 +83,7 @@ def test_sanita_firma():
         print("  OK: la firma sbagliata e' stata respinta, come deve essere.")
 
     msg_corretto = costruisci_messaggio(
-        MITTENTE, target="nodo1", azione="SET_VOLTAGE", valore="20000",
+        MITTENTE, target=NODO_DI_PROVA, azione="SET_VOLTAGE", valore="20000",
     )
     r = invia(msg_corretto)
     stampa_esito("Messaggio con firma CALCOLATA CORRETTAMENTE", r)
@@ -94,11 +91,11 @@ def test_sanita_firma():
         print("  OK: con la chiave giusta, il messaggio valido passa. Possiamo procedere con gli altri test.")
     else:
         print("  !! PROBLEMA: anche con la firma corretta il messaggio e' bloccato.")
-        print("     Controlla che MITTENTE combaci con la chiave nel .env, e che l'orologio del PC sia sincronizzato.")
+        print("     Controlla MITTENTE/NODO_DI_PROVA e la sincronizzazione dell'orologio.")
 
 
 # ======================================================================
-# PARTE 1: valori ESATTAMENTE al limite di ogni range (ora con firma valida)
+# PARTE 1: valori ESATTAMENTE al limite di ogni range
 # ======================================================================
 
 def test_confini():
@@ -112,45 +109,45 @@ def test_confini():
             ("appena sopra il massimo", massimo + passo),
         ]
         for descrizione, valore in casi:
-            messaggio = costruisci_messaggio(MITTENTE, target="nodo1", azione=azione, valore=str(valore))
+            messaggio = costruisci_messaggio(MITTENTE, target=NODO_DI_PROVA, azione=azione, valore=str(valore))
             risposta = invia(messaggio)
             stampa_esito(f"{azione} - {descrizione} (valore={valore})", risposta)
 
 
 # ======================================================================
-# PARTE 2: sequenze logicamente sospette (ora con firma valida)
+# PARTE 2: sequenze logicamente sospette
 # ======================================================================
 
 def test_sequenze():
     print("\n--- PARTE 2: sequenze logiche sospette ---")
 
     print("Caso A: TRIP_BREAKER=1 seguito da SET_VOLTAGE sullo stesso nodo")
-    r1 = invia(costruisci_messaggio(MITTENTE, target="nodo1", azione="TRIP_BREAKER", valore="1"))
-    stampa_esito("1) Apro interruttore nodo1", r1)
-    r2 = invia(costruisci_messaggio(MITTENTE, target="nodo1", azione="SET_VOLTAGE", valore="20000"))
-    stampa_esito("2) Imposto tensione su nodo1 scollegato", r2)
+    r1 = invia(costruisci_messaggio(MITTENTE, target=NODO_DI_PROVA, azione="TRIP_BREAKER", valore="1"))
+    stampa_esito("1) Apro interruttore", r1)
+    r2 = invia(costruisci_messaggio(MITTENTE, target=NODO_DI_PROVA, azione="SET_VOLTAGE", valore="20000"))
+    stampa_esito("2) Imposto tensione sul nodo scollegato", r2)
 
     print("\nCaso B: flapping dell'interruttore (apri/chiudi x6 di fila)")
     for i in range(6):
         valore = "1" if i % 2 == 0 else "0"
-        r = invia(costruisci_messaggio(MITTENTE, target="nodo1", azione="TRIP_BREAKER", valore=valore))
+        r = invia(costruisci_messaggio(MITTENTE, target=NODO_DI_PROVA, azione="TRIP_BREAKER", valore=valore))
         stampa_esito(f"giro {i+1}: TRIP_BREAKER={valore}", r)
 
-    print("\nCaso C: stesso valore ripetuto 5 volte (seq/timestamp diversi ogni volta, come sarebbe normale)")
+    print("\nCaso C: stesso valore ripetuto 5 volte (seq/timestamp diversi ogni volta)")
     for i in range(5):
-        r = invia(costruisci_messaggio(MITTENTE, target="nodo1", azione="SET_FREQUENCY", valore="50.0"))
+        r = invia(costruisci_messaggio(MITTENTE, target=NODO_DI_PROVA, azione="SET_FREQUENCY", valore="50.0"))
         stampa_esito(f"ripetizione {i+1}: SET_FREQUENCY=50.0", r)
 
-    print("\nCaso D: REPLAY ATTACK - rimando ESATTAMENTE lo stesso messaggio (stesso seq/timestamp/firma) due volte")
+    print("\nCaso D: REPLAY ATTACK - rimando ESATTAMENTE lo stesso messaggio due volte")
     seq_fisso = prossimo_seq()
     ts_fisso = timestamp_attuale()
     messaggio_replay = costruisci_messaggio(
-        MITTENTE, target="nodo1", azione="SET_VOLTAGE", valore="20000",
+        MITTENTE, target=NODO_DI_PROVA, azione="SET_VOLTAGE", valore="20000",
         seq=seq_fisso, timestamp=ts_fisso,
     )
     r1 = invia(messaggio_replay)
     stampa_esito("1) Primo invio del messaggio", r1)
-    r2 = invia(messaggio_replay)  # stesso identico messaggio, rimandato tale e quale
+    r2 = invia(messaggio_replay)
     stampa_esito("2) Stesso identico messaggio rimandato (replay)", r2)
     if accettato(r1) and accettato(r2):
         print("  !! Il sistema ha accettato DUE VOLTE lo stesso messaggio: nessuna protezione anti-replay reale.")
@@ -160,11 +157,59 @@ def test_sequenze():
         print("  Non conclusivo: anche il primo invio e' stato bloccato.")
 
 
+# ======================================================================
+# PARTE 3: protezione N-1 (ridondanza della rete)
+# Sequenza: apro sottostazione_nord -> deve riuscire (una sola sottostazione
+# scollegata e' tollerabile). Con il nord gia' aperto, provo ad aprire
+# anche il sud -> deve essere bloccato (due sottostazioni scollegate
+# insieme lascerebbero la rete senza ridondanza, rischio blackout).
+# Richiudo il nord -> deve riuscire. A questo punto il sud puo' essere
+# aperto da solo -> deve riuscire. Infine provo ad aprire ospedale/centrale,
+# che devono restare SEMPRE bloccati per motivi di sicurezza, N-1 o no.
+# ======================================================================
+
+def test_protezione_n1():
+    print("\n--- PARTE 3: protezione N-1 (ridondanza di rete) ---")
+
+    r = invia(costruisci_messaggio(MITTENTE, target="sottostazione_nord", azione="TRIP_BREAKER", valore="1"))
+    stampa_esito("1) Apro sottostazione_nord (nessun'altra sottostazione aperta)", r)
+    atteso_1 = accettato(r)
+
+    r = invia(costruisci_messaggio(MITTENTE, target="sottostazione_sud", azione="TRIP_BREAKER", valore="1"))
+    stampa_esito("2) Apro sottostazione_sud MENTRE il nord e' gia' aperto", r)
+    atteso_2 = not accettato(r)   # ci aspettiamo BLOCCATO
+
+    r = invia(costruisci_messaggio(MITTENTE, target="sottostazione_nord", azione="TRIP_BREAKER", valore="0"))
+    stampa_esito("3) Richiudo sottostazione_nord", r)
+    atteso_3 = accettato(r)
+
+    r = invia(costruisci_messaggio(MITTENTE, target="sottostazione_sud", azione="TRIP_BREAKER", valore="1"))
+    stampa_esito("4) Ora riprovo ad aprire sottostazione_sud (nord e' richiuso)", r)
+    atteso_4 = accettato(r)
+
+    r = invia(costruisci_messaggio(MITTENTE, target="ospedale", azione="TRIP_BREAKER", valore="1"))
+    stampa_esito("5) Provo ad aprire l'interruttore dell'ospedale", r)
+    atteso_5 = not accettato(r)   # deve restare SEMPRE bloccato
+
+    r = invia(costruisci_messaggio(MITTENTE, target="centrale", azione="TRIP_BREAKER", valore="1"))
+    stampa_esito("6) Provo ad aprire l'interruttore della centrale", r)
+    atteso_6 = not accettato(r)   # deve restare SEMPRE bloccato
+
+    tutti_ok = all([atteso_1, atteso_2, atteso_3, atteso_4, atteso_5, atteso_6])
+    print("\n  Risultato scenario N-1:", "TUTTO COME ATTESO" if tutti_ok else "COMPORTAMENTO DIVERSO DA QUELLO ATTESO")
+    if not tutti_ok:
+        passi = [atteso_1, atteso_2, atteso_3, atteso_4, atteso_5, atteso_6]
+        for i, ok in enumerate(passi, start=1):
+            if not ok:
+                print(f"    -> il passo {i} non si e' comportato come previsto (vedi risposta sopra)")
+
+
 def main():
     print(f"[*] Mittente usato per questo test: {MITTENTE}\n")
     test_sanita_firma()
     test_confini()
     test_sequenze()
+    test_protezione_n1()
     print("\n===== FINE EDGE-CASE LOGIC TEST =====")
 
 
