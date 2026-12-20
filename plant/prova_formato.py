@@ -6,12 +6,9 @@ import json
 messaggio = {"target": "OSPEDALE", "azione": "TRIP_BREAKER", "valore": 1.0}
 
 # Connessione al twin (deve essere gia' avviato in un altro terminale)
-s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-s.connect(("127.0.0.1", 5001))
-
-# Invio il JSON come testo codificato in byte
-s.sendall(json.dumps(messaggio).encode("utf-8"))
-
-# Leggo la risposta e la stampo
-print(s.recv(4096).decode("utf-8"))
-s.close()
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+    s.settimeout(5)  # non resta bloccato per sempre
+    s.connect(("127.0.0.1", 5001))
+    # l'a capo segna la fine del messaggio
+    s.sendall(json.dumps(messaggio).encode("utf-8") + b"\n")
+    print(s.recv(4096).decode("utf-8"))

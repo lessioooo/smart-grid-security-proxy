@@ -18,8 +18,9 @@ LIMITI_PARAMETRI = {
 }
 VALORI_BREAKER = {"0": CHIUSO, "1": APERTO}
 
-# Default locale (blindato). In Docker si imposta PLANT_HOST=0.0.0.0 nel docker-compose.yml
-HOST = os.environ.get("PLANT_HOST", "127.0.0.1")
+# Indirizzo su cui il twin si mette in ascolto. Default locale (blindato).
+# In Docker si imposta PLANT_BIND_HOST=0.0.0.0 nel docker-compose.yml
+HOST = os.environ.get("PLANT_BIND_HOST", "127.0.0.1")
 PORTA = 5001
 
 #Legge dalla variabile d'ambiente IP_CONSENTITI l'elenco degli IP ammessi, se la variabile non esiste, ammette solo la macchina locale ("127.0.0.1").
@@ -27,6 +28,9 @@ IP_CONSENTITI = {ip.strip() for ip in os.environ.get("IP_CONSENTITI", "127.0.0.1
 
 def errore(codice): #Restituisce la generica risposta di errore
     return {"status": "ERROR", "codice_errore": codice}
+
+# ATTENZIONE: la topologia di rete seguente è duplicata in core/topologia.py (il proxy ne ha
+# bisogno per simulare il blocco N-1). Ogni modifica a nodi o archi va fatta in ENTRAMBI i file.
 
 class SmartGridTwin:
     def __init__(self):
@@ -180,8 +184,8 @@ def gestisci_client(conn, addr, twin):
         timeout_scaduto = False  # Diventa True solo se il tempo scade davvero
         try:
             # TCP puo' spezzare il messaggio: leggo a pezzi finche' non e' completo (circa 4096 byte al massimo)
-            while len(dati) <= 4096:
-                pezzo = conn.recv(1024)
+            while len(dati) < 4096:  # si ferma esattamente a 4096 byte
+                pezzo = conn.recv(min(1024, 4096 - len(dati)))  # non legge mai oltre il tetto
                 if not pezzo:  # il client ha chiuso la connessione
                     break
                 dati += pezzo
