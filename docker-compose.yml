@@ -5,6 +5,11 @@ services:
     environment:
       IP_CONSENTITI: "172.28.0.10"
       PLANT_HOST: "0.0.0.0"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; sys.exit(0 if any(r.split()[1].endswith(':1389') and r.split()[3] == '0A' for r in open('/proc/net/tcp').readlines()[1:]) else 1)"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
     networks:
       rete_ot:
         ipv4_address: 172.28.0.20
@@ -13,7 +18,8 @@ services:
     build: ./core
     container_name: smartgrid_proxy
     depends_on:
-      - plant
+      plant:
+        condition: service_healthy
     env_file:
       - ./.env
     ports:
@@ -23,10 +29,8 @@ services:
       PROXY_PORT: "5000"
       PLANT_HOST: "172.28.0.20"
       PLANT_PORT: "5001"
-    # Il logger crea nids_log.db nella cartella di lavoro: la spostiamo nel
-    # volume condiviso con la dashboard, senza modificare il codice del logger.
-    working_dir: /data
-    command: ["python", "/app/proxy.py"]
+      NIDS_DB: "/data/nids_log.db"
+      DASHBOARD_URL: "http://dashboard:8000/api/stato"
     volumes:
       - dati_nids:/data
     networks:

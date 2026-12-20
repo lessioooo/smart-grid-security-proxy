@@ -1,10 +1,13 @@
 import sqlite3
 import threading
+import os
+DB_PATH = os.getenv("NIDS_DB", "nids_log.db")  # Percorso del database SQLite
 lock = threading.Lock()
 from datetime import datetime
 # creazione database per il log degli ingressi dei pacchetti
 def init_db():
-    con = sqlite3.connect('nids_log.db')
+    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)  # Crea la cartella se non esiste
+    con = sqlite3.connect('DB_PATH', timeout=5.0)
     cur = con.cursor()
     cur.execute("""
         CREATE TABLE IF NOT EXISTS allarmi(
@@ -25,7 +28,7 @@ def log_allarme(ip_sorgente, target, azione, motivo):
         con = None 
         try:
             timestamp_attuale = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            con = sqlite3.connect('nids_log.db')
+            con = sqlite3.connect('DB_PATH',timeout=5.0)
             cur = con.cursor()
             cur.execute(
             "INSERT INTO allarmi (timestamp, ip_sorgente, target, azione, motivo) VALUES (?, ?, ?, ?, ?)",

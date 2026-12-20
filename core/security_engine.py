@@ -4,13 +4,17 @@ import requests
 import hmac
 import hashlib
 import os
+import math
 from dotenv import load_dotenv 
 
 load_dotenv()
 
+
 IP_BANNATI = set()
 FIRME_MALEVOLE = [] 
 ULTIMI_SEQ_VISTI = {} 
+LOCK_IP = threading.Lock()
+LOCK_SEQ = threading.Lock()
 
 REGOLE_ELETTRICHE = {
     "SET_FREQUENCY": (49.5, 50.5),
@@ -19,7 +23,7 @@ REGOLE_ELETTRICHE = {
     "TRIP_BREAKER": (0, 1)
 }
 
-# Dizionario delle zone intoccabili basato sulla topologia a 9 nodi
+# Dizionario delle zone intoccabili basato sulla topologia a 8 Nodi
 REGOLE_TOPOLOGICHE = {
     "ospedale": ["SHUTDOWN", "OFF", "DISCONNECT"],
     "centrale": ["SHUTDOWN", "OFF", "HALT"],
@@ -49,62 +53,65 @@ come funziona:
    catturato in precedenza. Il pacchetto viene droppato.
 """
 def is_pacchetto_autentico(json_data):
+    """
+    Autentica il pacchetto SCADA tramite HMAC-SHA256, finestra temporale (±5s)
+    e sequence number strettamente crescente per mittente (anti-replay).
+    """
     mittente = json_data.get("mittente")
     seq = json_data.get("seq")
     timestamp = json_data.get("timestamp")
     azione = json_data.get("azione")
     target = json_data.get("target")
     firma_ricevuta = json_data.get("firma")
-    
-    # FIX: Cast forzato a stringa per evitare crash se mandano liste o dizionari nel json
-    valore = str(json_data.get("valore", "0")) 
-    
-    if not mittente:
-        return False, "Pacchetto malformato: mittente assente"
+    valore = str(json_data.get("valore", "0"))
+
+    if not isinstance(mittente, str) or not mittente:
+        return False, "Pacchetto malformato: mittente assente o non valido"
     if mittente not in MAPPA_CHIAVI:
         return False, "Pacchetto malformato: mittente non riconosciuto"
-        
-    nome_variabile_chiave = MAPPA_CHIAVI[mittente]
 
+    nome_variabile_chiave = MAPPA_CHIAVI[mittente]
     chiave_stringa = os.getenv(nome_variabile_chiave)
     if not chiave_stringa:
         return False, f"Errore Server: Chiave segreta per {mittente} non trovata nelle variabili d'ambiente"
 
-    chiave_bytes = chiave_stringa.encode('utf-8')
+    chiave_bytes = chiave_stringa.encode("utf-8")
 
     if seq is None or timestamp is None:
         return False, "Pacchetto malformato: seq o timestamp assente"
-        
-    # Cast obbligatorio per sicurezza (previene crash se il client li manda come stringhe)
+
+    if isinstance(seq, bool) or isinstance(timestamp, bool):
+        return False, "Pacchetto malformato: seq o timestamp non numerici"
+
     try:
         timestamp_float = float(timestamp)
         seq_int = int(seq)
     except (ValueError, TypeError):
         return False, "Pacchetto malformato: seq o timestamp non numerici"
 
-    if abs(time.time() - timestamp_float) > 5.0:  # 5 secondi di tolleranza
+    if not math.isfinite(timestamp_float) or abs(time.time() - timestamp_float) > 5.0:
         return False, "Pacchetto droppato: timestamp fuori dal range consentito (Replay Attack o orologi desincronizzati)"
 
-    if not firma_ricevuta:
-        return False, "Pacchetto malformato: firma HMAC assente"
+    if not isinstance(firma_ricevuta, str) or not firma_ricevuta:
+        return False, "Pacchetto malformato: firma HMAC assente o non valida"
 
     stringa_da_verificare = f"{mittente}|{seq}|{timestamp}|{azione}|{valore}|{target}"
-    messaggio_bytes = stringa_da_verificare.encode('utf-8')
-    hash_calcolato = hmac.new(chiave_bytes, messaggio_bytes, hashlib.sha256).hexdigest()
-    
-    # Confronto a tempo costante per mitigare timing attack
+    hash_calcolato = hmac.new(
+        chiave_bytes, stringa_da_verificare.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
     if not hmac.compare_digest(hash_calcolato, firma_ricevuta):
         return False, "Pacchetto droppato: firma non valida (Spoofing o Man-in-the-Middle)"
-            
-    ultimo_seq = ULTIMI_SEQ_VISTI.get(mittente, 0)
-        
-    if seq_int <= ultimo_seq:
-        return False, f"Pacchetto droppato: sequence number non valido. Ricevuto {seq_int}, ultimo valido {ultimo_seq} (Replay Attack)"
-        
-    # a questo punto, il pacchetto ha superato tutto. 
-    # aggiorno la memoria con l'ultimo seq valido e diamo l'ok.
-    ULTIMI_SEQ_VISTI[mittente] = seq_int
-        
+
+    with LOCK_SEQ:
+        ultimo_seq = ULTIMI_SEQ_VISTI.get(mittente, 0)
+        if seq_int <= ultimo_seq:
+            return False, (
+                f"Pacchetto droppato: sequence number non valido. "
+                f"Ricevuto {seq_int}, ultimo valido {ultimo_seq} (Replay Attack)"
+            )
+        ULTIMI_SEQ_VISTI[mittente] = seq_int
+
     return True, "Pacchetto autentico"
 
 def is_azione_bannata(azione, target):
@@ -134,8 +141,9 @@ def refresh_banned_ips():
                     if riga_pulita and not riga_pulita.startswith("#"):
                         nuovi_ip.add(riga_pulita)
 
-                IP_BANNATI.clear()
-                IP_BANNATI.update(nuovi_ip)
+                with LOCK_IP:
+                    IP_BANNATI.clear()
+                    IP_BANNATI.update(nuovi_ip)
                 print(f"[*] Lista IP bannati aggiornata. Totale IP bannati: {len(IP_BANNATI)}")
             else:
                 print(f"[!] Errore HTTP {response.status_code} durante l'aggiornamento della lista IP bannati.")
@@ -145,46 +153,42 @@ def refresh_banned_ips():
         time.sleep(86400)
     
 def is_ip_banned(ip): # controlla se l'IP è bannato
-    return ip in IP_BANNATI
+    with LOCK_IP:
+        return ip in IP_BANNATI
 
-def load_dinamic_signatures():  # funzione che carica le firme malevole da fonti esterne
+def load_dinamic_signatures():
+    """Carica le firme malevole da fonti esterne (SecLists) e le normalizza in maiuscolo."""
     print("[*] Caricamento firme malevole dinamiche...")
     url_minacce = [
-        # SQL Injection 
         "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Fuzzing/Databases/SQLi/quick-SQLi.txt",
-        # Command Injection
         "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Fuzzing/command-injection-commix.txt",
-        # Local File Inclusion / Path Traversal
         "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Fuzzing/LFI/LFI-Jhaddix.txt",
     ]
-    FIRME_MALEVOLE.clear()
+    firme_set = set()
 
     for url in url_minacce:
-        nome_file = url.split("/")[-1]  # estrae solo il nome del file per il print
+        nome_file = url.split("/")[-1]
         print(f"[*] Caricamento firme malevole da {nome_file}...")
 
         try:
             response = requests.get(url, timeout=10)
-
-            # Controlla che la risposta sia HTTP 200 OK prima di leggere le firme (evita di caricare pagine 404)
             if response.status_code == 200:
                 for riga in response.text.splitlines():
                     firma = riga.strip()
-                    # Ignora righe vuote, commenti e stringhe < 3 caratteri per evitare falsi positivi sui numeri
                     if len(firma) >= 3 and not firma.startswith("#"):
-                        FIRME_MALEVOLE.append(firma)
+                        firme_set.add(firma.upper())
             else:
                 print(f"[!] Errore HTTP {response.status_code} per {nome_file} (file ignorato)")
-
         except Exception as e:
             print(f"[!] Errore durante il caricamento delle firme da {nome_file}: {e}")
 
-    if not FIRME_MALEVOLE:
+    FIRME_MALEVOLE.clear()
+    if not firme_set:
         print("[!] Tutte le connessioni fallite o non valide. Attivazione firme di fallback hardcodate.")
-        FIRME_MALEVOLE.extend(["DROP TABLE", "SELECT", "UNION", "1=1", "; rm -rf", "/etc/passwd"])
+        FIRME_MALEVOLE.extend(["DROP TABLE", "SELECT", "UNION", "1=1", "; RM -RF", "/ETC/PASSWD"])
     else:
+        FIRME_MALEVOLE.extend(firme_set)
         print(f"[*] Caricamento firme malevole completato. Totale firme caricate: {len(FIRME_MALEVOLE)}")
-
         
 def is_payload_malicious(valore): # controlla se il payload contiene firme malevole
     valore_str = str(valore).upper()
@@ -196,12 +200,17 @@ def valida_regola_fisica(azione, valore):
     - TRIP_BREAKER accetta solo valori discreti 0 o 1.
     - Le grandezze elettriche continue vengono verificate nei rispettivi intervalli.
     """
+    if isinstance(valore, bool):
+        return False
+
     try:
         valore_numerico = float(valore)
     except (ValueError, TypeError):
         return False
 
-    # Controllo discreto per l'interruttore (evita valori intermedi come 0.5)
+    if not math.isfinite(valore_numerico):
+        return False
+
     if azione == "TRIP_BREAKER":
         return valore_numerico in (0.0, 1.0)
 
