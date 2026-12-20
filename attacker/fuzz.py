@@ -1,11 +1,11 @@
 """
 FUZZ TEST - collaudo della gestione input malformati sul proxy NIDS (127.0.0.1:5000)
 
-Manda una serie di pacchetti "anomali" (JSON rotto, campi mancanti,
-tipi sbagliati, stringhe strane) e controlla come reagisce il server:
-se risponde con un errore gestito, se non risponde, se chiude la
-connessione, o se il server va in crash (in quel caso lo vedi nel suo
-terminale, non in questo script).
+I messaggi strutturati sono firmati correttamente con firma.py, cosi'
+l'anomalia arriva davvero ai controlli successivi all'autenticazione.
+I casi con dati non strutturati (JSON rotto, bytes a caso, JSON che e'
+una lista o un numero) restano senza firma: non hanno una forma a cui
+applicarla.
 """
 
 import socket
@@ -16,8 +16,8 @@ from firma import costruisci_messaggio
 HOST = "127.0.0.1"
 PORT = 5000
 
-MITTENTE = "cabina_residenziale"   # <-- deve essere una chiave di MAPPA_CHIAVI in firma_utils.py
-TARGET_NORMALE = "nodo1"
+MITTENTE = "cabina_residenziale"
+TARGET_NORMALE = "cabina_residenziale"   # nodo reale
 
 
 def invia_payload(payload_bytes, timeout=3):
@@ -57,19 +57,18 @@ def costruisci_casi():
     # 2. JSON vuoto (mittente assente -> bloccato prima della firma)
     casi.append(("JSON vuoto", b'{}\n'))
 
-    # 3. Campi mancanti: mittente/seq/timestamp validi, ma azione e valore assenti.
-    #    La firma viene calcolata correttamente CON azione=None e valore=None,
-    #    cosi' il pacchetto supera l'autenticazione e arriva al controllo che
-    #    dovrebbe accorgersi che mancano i campi del comando vero e proprio.
+    # 3. Campi mancanti: mittente/seq/timestamp validi, ma azione e valore
+    #    assenti dal messaggio. La firma viene calcolata con valore="0"
+    #    (il default che il server stesso applica con .get("valore","0")),
+    #    cosi' il pacchetto supera l'autenticazione e arriva al controllo
+    #    che dovrebbe accorgersi dei campi del comando mancanti.
     msg = costruisci_messaggio(MITTENTE, target=TARGET_NORMALE,
                                 includi_azione=False, includi_valore=False)
     casi.append(("Campi mancanti (azione/valore), firma valida", bytes_messaggio(msg)))
 
     # 4. Tipi di dato sbagliati: target e' una lista, valore e' un numero.
-    #    Firma calcolata su questi stessi valori anomali -> messaggio autentico
-    #    ma strutturalmente sbagliato: testa la validazione dei tipi A VALLE
-    #    dell'autenticazione.
-    msg = costruisci_messaggio(MITTENTE, target=["nodo1", "nodo2"], azione="SET_VOLTAGE", valore=20000)
+    msg = costruisci_messaggio(MITTENTE, target=["cabina_residenziale", "cabina_sportiva"],
+                                azione="SET_VOLTAGE", valore=20000)
     casi.append(("Tipi di dato sbagliati, firma valida", bytes_messaggio(msg)))
 
     # 5. Valore enorme, firma valida sul valore enorme stesso.
@@ -88,15 +87,13 @@ def costruisci_casi():
     msg = costruisci_messaggio(MITTENTE, target=TARGET_NORMALE, azione="AZIONE_INVENTATA", valore="10")
     casi.append(("Azione inesistente, firma valida", bytes_messaggio(msg)))
 
-    # 9. Target molto lungo (bloat per superare il buffer da 1024 byte),
-    #    firma calcolata su quel target lunghissimo.
+    # 9. Target molto lungo (bloat per superare il buffer da 1024 byte).
     target_lungo = "A" * 10000
     msg = costruisci_messaggio(MITTENTE, target=target_lungo, azione="SET_VOLTAGE", valore="20000")
     casi.append(("Target molto lungo (test buffer), firma valida", bytes_messaggio(msg)))
 
     # 10. Caratteri speciali / possibile injection DENTRO "valore", il campo
     #     che is_payload_malicious() controlla davvero nel codice del server.
-    #     Firma valida calcolata su questo stesso valore malevolo.
     valore_malevolo = "'; DROP TABLE allarmi; --"
     msg = costruisci_messaggio(MITTENTE, target=TARGET_NORMALE, azione="SET_VOLTAGE", valore=valore_malevolo)
     casi.append(("Injection nel campo valore, firma valida", bytes_messaggio(msg)))
@@ -140,7 +137,6 @@ def main():
         conteggi[esito] = conteggi.get(esito, 0) + 1
     for esito, n in conteggi.items():
         print(f"{esito:22}: {n}")
-
 
 
 if __name__ == "__main__":

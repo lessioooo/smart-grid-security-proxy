@@ -1,3 +1,15 @@
+"""
+Modulo condiviso dai tre script di collaudo (attacco.py, fuzz.py, edge_case.py).
+
+Replica la logica di is_pacchetto_autentico() dentro security_engine.py,
+cosi' i nostri messaggi risultano autentici per il proxy quando usiamo
+un mittente e una chiave validi.
+
+La chiave segreta non viene mai scritta qui dentro: viene letta a runtime
+dal file .env presente sul PC (load_dotenv()), esattamente come fa il
+server.
+"""
+
 import os
 import time
 import hmac
@@ -21,8 +33,7 @@ MAPPA_CHIAVI = {
 
 # Contatore di sequenza globale, condiviso in modo sicuro tra piu' thread.
 # Parte dal timestamp attuale (non da 1) cosi' resta sempre crescente anche
-# se riavvii lo script senza riavviare il proxy (il server ricorda l'ultimo
-# "seq" visto per ogni mittente, in memoria, finche' non lo riavvii tu).
+# se riavvii lo script senza riavviare il proxy.
 _seq_lock = threading.Lock()
 _contatore_seq = int(time.time())
 
@@ -40,12 +51,11 @@ def timestamp_attuale():
     return str(round(time.time(), 1))
 
 
-def calcola_firma(mittente, seq, timestamp, azione, valore, target, ip_simulato=None):
+def calcola_firma(mittente, seq, timestamp, azione, valore, target):
     """
     Calcola l'HMAC-SHA256 esattamente come fa il server in
-    is_pacchetto_autentico(). I parametri possono essere None: il server
-    li legge con .get() senza default, quindi un campo assente diventa
-    None anche li', e la stringa deve combaciare carattere per carattere.
+    is_pacchetto_autentico(). NIENTE ip_simulato: il campo non fa piu'
+    parte del protocollo ne' della stringa firmata.
     """
     nome_variabile = MAPPA_CHIAVI.get(mittente)
     if nome_variabile is None:
@@ -59,32 +69,35 @@ def calcola_firma(mittente, seq, timestamp, azione, valore, target, ip_simulato=
         )
 
     chiave_bytes = chiave_stringa.encode("utf-8")
-    stringa_da_firmare = f"{mittente}|{seq}|{timestamp}|{azione}|{valore}|{target}|{ip_simulato}"
+    stringa_da_firmare = f"{mittente}|{seq}|{timestamp}|{azione}|{valore}|{target}"
     return hmac.new(chiave_bytes, stringa_da_firmare.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def costruisci_messaggio(mittente, target=None, azione=None, valore=None,
-                          seq=None, timestamp=None, ip_simulato=None,
+                          seq=None, timestamp=None,
                           includi_target=True, includi_azione=True, includi_valore=True,
                           firma_forzata=None):
     """
     Costruisce un messaggio completo e FIRMATO CORRETTAMENTE (a meno che
     tu non passi firma_forzata, per testare apposta una firma sbagliata).
 
-    I flag includi_* permettono di omettere un campo dal messaggio finale
-    (per testare "campi mancanti"), pur calcolando la firma SENZA quel
-    campo (cioe' con quel valore = None), esattamente come farebbe il
-    server leggendo un pacchetto a cui manca davvero quel campo.
+    Se includi_valore=False, il campo "valore" viene omesso dal messaggio
+    finale, ma la firma viene calcolata usando "0" al suo posto, perche'
+    security_engine.py legge il campo con json_data.get("valore", "0"):
+    il default lato server e' "0", non None, e la firma deve combaciare
+    con quello che il server ricostruisce davvero.
     """
     if seq is None:
         seq = prossimo_seq()
     if timestamp is None:
         timestamp = timestamp_attuale()
 
+    valore_per_firma = valore if includi_valore else "0"
+
     if firma_forzata is not None:
         firma = firma_forzata
     else:
-        firma = calcola_firma(mittente, seq, timestamp, azione, valore, target, ip_simulato)
+        firma = calcola_firma(mittente, seq, timestamp, azione, valore_per_firma, target)
 
     messaggio = {
         "mittente": mittente,
