@@ -23,7 +23,7 @@ def lavoratore():
         risposta = invia("cabina_sportiva", "1")
         with lock_risultati:
             risultati.append(risposta["status"])
-        risposta = invia("cabina_sportiva", "0s")
+        risposta = invia("cabina_sportiva", "0")
         with lock_risultati:
             risultati.append(risposta["status"])
 

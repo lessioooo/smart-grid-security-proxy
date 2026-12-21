@@ -1,8 +1,10 @@
 """
 FUZZ TEST - collaudo della gestione input malformati sul proxy NIDS (127.0.0.1:5000)
 
-I messaggi strutturati sono firmati correttamente con firma.py, cosi'
-l'anomalia arriva davvero ai controlli successivi all'autenticazione.
+I messaggi strutturati sono firmati correttamente con firma.py al momento
+dell'invio (generazione lazy), cosi' il timestamp resta sempre entro la
+finestra anti-replay (±5s) e l'anomalia arriva davvero ai controlli
+successivi all'autenticazione.
 I casi con dati non strutturati (JSON rotto, bytes a caso, JSON che e'
 una lista o un numero) restano senza firma: non hanno una forma a cui
 applicarla.
@@ -62,41 +64,77 @@ def costruisci_casi():
     #    (il default che il server stesso applica con .get("valore","0")),
     #    cosi' il pacchetto supera l'autenticazione e arriva al controllo
     #    che dovrebbe accorgersi dei campi del comando mancanti.
-    msg = costruisci_messaggio(MITTENTE, target=TARGET_NORMALE,
-                                includi_azione=False, includi_valore=False)
-    casi.append(("Campi mancanti (azione/valore), firma valida", bytes_messaggio(msg)))
+    casi.append((
+        "Campi mancanti (azione/valore), firma valida",
+        lambda: bytes_messaggio(costruisci_messaggio(
+            MITTENTE, target=TARGET_NORMALE,
+            includi_azione=False, includi_valore=False,
+        )),
+    ))
 
     # 4. Tipi di dato sbagliati: target e' una lista, valore e' un numero.
-    msg = costruisci_messaggio(MITTENTE, target=["cabina_residenziale", "cabina_sportiva"],
-                                azione="SET_VOLTAGE", valore=20000)
-    casi.append(("Tipi di dato sbagliati, firma valida", bytes_messaggio(msg)))
+    casi.append((
+        "Tipi di dato sbagliati, firma valida",
+        lambda: bytes_messaggio(costruisci_messaggio(
+            MITTENTE, target=["cabina_residenziale", "cabina_sportiva"],
+            azione="SET_VOLTAGE", valore=20000,
+        )),
+    ))
 
     # 5. Valore enorme, firma valida sul valore enorme stesso.
-    msg = costruisci_messaggio(MITTENTE, target=TARGET_NORMALE, azione="SET_VOLTAGE", valore="99999999999999999999")
-    casi.append(("Valore enorme, firma valida", bytes_messaggio(msg)))
+    casi.append((
+        "Valore enorme, firma valida",
+        lambda: bytes_messaggio(costruisci_messaggio(
+            MITTENTE, target=TARGET_NORMALE,
+            azione="SET_VOLTAGE", valore="99999999999999999999",
+        )),
+    ))
 
     # 6. Valore negativo, firma valida.
-    msg = costruisci_messaggio(MITTENTE, target=TARGET_NORMALE, azione="SET_VOLTAGE", valore="-5000")
-    casi.append(("Valore negativo, firma valida", bytes_messaggio(msg)))
+    casi.append((
+        "Valore negativo, firma valida",
+        lambda: bytes_messaggio(costruisci_messaggio(
+            MITTENTE, target=TARGET_NORMALE,
+            azione="SET_VOLTAGE", valore="-5000",
+        )),
+    ))
 
     # 7. Valore non numerico, firma valida.
-    msg = costruisci_messaggio(MITTENTE, target=TARGET_NORMALE, azione="SET_VOLTAGE", valore="abcde")
-    casi.append(("Valore non numerico, firma valida", bytes_messaggio(msg)))
+    casi.append((
+        "Valore non numerico, firma valida",
+        lambda: bytes_messaggio(costruisci_messaggio(
+            MITTENTE, target=TARGET_NORMALE,
+            azione="SET_VOLTAGE", valore="abcde",
+        )),
+    ))
 
     # 8. Azione inesistente, firma valida.
-    msg = costruisci_messaggio(MITTENTE, target=TARGET_NORMALE, azione="AZIONE_INVENTATA", valore="10")
-    casi.append(("Azione inesistente, firma valida", bytes_messaggio(msg)))
+    casi.append((
+        "Azione inesistente, firma valida",
+        lambda: bytes_messaggio(costruisci_messaggio(
+            MITTENTE, target=TARGET_NORMALE,
+            azione="AZIONE_INVENTATA", valore="10",
+        )),
+    ))
 
-    # 9. Target molto lungo (bloat per superare il buffer da 1024 byte).
-    target_lungo = "A" * 10000
-    msg = costruisci_messaggio(MITTENTE, target=target_lungo, azione="SET_VOLTAGE", valore="20000")
-    casi.append(("Target molto lungo (test buffer), firma valida", bytes_messaggio(msg)))
+    # 9. Target molto lungo (bloat per superare il buffer da 4096 byte).
+    casi.append((
+        "Target molto lungo (test buffer), firma valida",
+        lambda: bytes_messaggio(costruisci_messaggio(
+            MITTENTE, target="A" * 10000,
+            azione="SET_VOLTAGE", valore="20000",
+        )),
+    ))
 
     # 10. Caratteri speciali / possibile injection DENTRO "valore", il campo
     #     che is_payload_malicious() controlla davvero nel codice del server.
-    valore_malevolo = "'; DROP TABLE allarmi; --"
-    msg = costruisci_messaggio(MITTENTE, target=TARGET_NORMALE, azione="SET_VOLTAGE", valore=valore_malevolo)
-    casi.append(("Injection nel campo valore, firma valida", bytes_messaggio(msg)))
+    casi.append((
+        "Injection nel campo valore, firma valida",
+        lambda: bytes_messaggio(costruisci_messaggio(
+            MITTENTE, target=TARGET_NORMALE,
+            azione="SET_VOLTAGE", valore="'; DROP TABLE allarmi; --",
+        )),
+    ))
 
     # 11. Bytes binari casuali (nessuna struttura)
     casi.append(("Bytes binari casuali", bytes([0, 1, 2, 255, 254, 253, 10])))
@@ -111,8 +149,16 @@ def costruisci_casi():
     casi.append(("JSON che è solo un numero", b'12345\n'))
 
     # 15. Messaggio normale e valido, ma SENZA il terminatore \n finale
-    msg = costruisci_messaggio(MITTENTE, target=TARGET_NORMALE, azione="SET_VOLTAGE", valore="20000")
-    casi.append(("Senza terminatore newline, firma valida", bytes_messaggio(msg, con_newline=False)))
+    casi.append((
+        "Senza terminatore newline, firma valida",
+        lambda: bytes_messaggio(
+            costruisci_messaggio(
+                MITTENTE, target=TARGET_NORMALE,
+                azione="SET_VOLTAGE", valore="20000",
+            ),
+            con_newline=False,
+        ),
+    ))
 
     return casi
 
@@ -122,7 +168,8 @@ def main():
     print(f"[*] Avvio fuzz test: {len(casi)} casi (mittente: {MITTENTE})\n")
 
     risultati = []
-    for nome, payload in casi:
+    for nome, generatore in casi:
+        payload = generatore() if callable(generatore) else generatore
         esito, dettaglio = invia_payload(payload)
         risultati.append((nome, esito, dettaglio))
         riga = f"[{esito:22}] {nome}"
