@@ -4,7 +4,7 @@ services:
     container_name: smartgrid_plant
     environment:
       IP_CONSENTITI: "172.28.0.10"
-      PLANT_HOST: "0.0.0.0"
+      PLANT_BIND_HOST: "0.0.0.0"
     healthcheck:
       test: ["CMD", "python", "-c", "import sys; sys.exit(0 if any(r.split()[1].endswith(':1389') and r.split()[3] == '0A' for r in open('/proc/net/tcp').readlines()[1:]) else 1)"]
       interval: 2s

@@ -221,5 +221,3 @@ __marimo__/
 
 # Logs
 *.db
-
-.env

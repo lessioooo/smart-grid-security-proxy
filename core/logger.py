@@ -6,8 +6,10 @@ lock = threading.Lock()
 from datetime import datetime
 # creazione database per il log degli ingressi dei pacchetti
 def init_db():
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)  # Crea la cartella se non esiste
-    con = sqlite3.connect('DB_PATH', timeout=5.0)
+    cartella = os.path.dirname(DB_PATH)
+    if cartella:
+        os.makedirs(cartella, exist_ok=True)  # Crea la cartella se non esiste
+    con = sqlite3.connect(DB_PATH, timeout=5.0)
     cur = con.cursor()
     cur.execute("""
         CREATE TABLE IF NOT EXISTS allarmi(
@@ -28,7 +30,7 @@ def log_allarme(ip_sorgente, target, azione, motivo):
         con = None 
         try:
             timestamp_attuale = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            con = sqlite3.connect('DB_PATH',timeout=5.0)
+            con = sqlite3.connect(DB_PATH,timeout=5.0)
             cur = con.cursor()
             cur.execute(
             "INSERT INTO allarmi (timestamp, ip_sorgente, target, azione, motivo) VALUES (?, ?, ?, ?, ?)",
