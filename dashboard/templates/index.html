@@ -80,6 +80,10 @@
   .legenda i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px; }
   .legenda i.anello-l { background: none; border: 2px dashed var(--info); width: 12px; height: 12px; }
 
+  .parametri { margin-top: 14px; }
+  .parametri h3 { font-size: .9rem; font-weight: 600; margin: 0 0 8px; }
+  .parametri table { font-size: .82rem; }
+  .parametri td.vuoto { padding: 10px 12px; }
   .tabella { max-height: 720px; overflow: auto; border-radius: 8px; }
   table { border-collapse: collapse; width: 100%; font-size: .86rem; }
   th, td { padding: 9px 12px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line); }
@@ -138,6 +142,13 @@
         <span><i style="background:var(--cut)"></i>Scollegato (interruttore aperto)</span>
         <span><i style="background:var(--idle)"></i>Nessun dato</span>
         <span><i class="anello-l"></i>Struttura critica</span>
+      </div>
+      <div class="parametri">
+        <h3>Parametri elettrici impostati</h3>
+        <table>
+          <thead><tr><th>Nodo</th><th>Frequenza (Hz)</th><th>Tensione (V)</th><th>Potenza (kW)</th></tr></thead>
+          <tbody id="parametri"></tbody>
+        </table>
       </div>
     </section>
 
@@ -282,9 +293,39 @@
     }
   }
 
+  function aggiornaParametri(parametri) {
+    const corpo = document.getElementById("parametri");
+    corpo.innerHTML = "";
+    const nodi = Object.keys(parametri || {});
+    if (nodi.length === 0) {
+      const riga = document.createElement("tr");
+      const cella = document.createElement("td");
+      cella.colSpan = 4;
+      cella.className = "vuoto";
+      cella.textContent = "Nessun parametro impostato.";
+      riga.appendChild(cella);
+      corpo.appendChild(riga);
+      return;
+    }
+    for (const nome of nodi) {
+      const riga = document.createElement("tr");
+      const cn = document.createElement("td");
+      cn.textContent = parole(nome).join(" ");
+      riga.appendChild(cn);
+      for (const chiave of ["SET_FREQUENCY", "SET_VOLTAGE", "SET_ACTIVE_POWER"]) {
+        const cella = document.createElement("td");
+        const v = parametri[nome][chiave];
+        cella.textContent = v === undefined ? "-" : v;
+        riga.appendChild(cella);
+      }
+      corpo.appendChild(riga);
+    }
+  }
+
   function classeBadge(motivo) {
     const m = String(motivo).toLowerCase();
-    if (m.includes("bannat") || m.includes("fisic") || m.includes("malevol")) return "rosso";
+    if (m.includes("bannat") || m.includes("fisic") || m.includes("malevol")
+        || m.includes("ospedale") || m.includes("n-1") || m.includes("critico")) return "rosso";
     if (m.includes("rate")) return "giallo";
     if (m.includes("hmac") || m.includes("firma")) return "viola";
     return "grigio";
@@ -335,7 +376,9 @@
     const pill = document.getElementById("connessione");
     try {
       const [rs, ra] = await Promise.all([fetch("/api/stato"), fetch("/api/allarmi")]);
-      aggiornaMappa(await rs.json());
+      const stato = await rs.json();
+      aggiornaMappa(stato);
+      aggiornaParametri(stato.parametri);
       aggiornaAllarmi(await ra.json());
       pill.className = "pill on";
       pill.textContent = "Connesso, " + new Date().toLocaleTimeString("it-IT");

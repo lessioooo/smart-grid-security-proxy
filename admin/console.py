@@ -10,6 +10,10 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+# Indirizzi configurabili (default: tutto in locale)
+PROXY_HOST = os.getenv("PROXY_HOST", "127.0.0.1")
+PROXY_PORT = int(os.getenv("PROXY_PORT", 5000))
+DASHBOARD_URL = os.getenv("DASHBOARD_URL", "http://127.0.0.1:8000")
 MITTENTE = "centrale"
 CHIAVE = os.getenv("CHIAVE_CENTRALE")
 # Comandi disponibili nel menu.
@@ -63,9 +67,11 @@ def costruisci_comando(scelta):
     return comando
 
 
-def invia_comando(comando, host="127.0.0.1", porta=5000):
+def invia_comando(comando, host=PROXY_HOST, porta=PROXY_PORT):
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            # senza timeout la console resta bloccata se il proxy non risponde
+            s.settimeout(5.0)
             s.connect((host, porta))
             messaggio = json.dumps(comando) + "\n"
             s.sendall(messaggio.encode("utf-8"))
@@ -73,6 +79,10 @@ def invia_comando(comando, host="127.0.0.1", porta=5000):
             return risposta.strip()
     except ConnectionRefusedError:
         return "ERRORE: impossibile connettersi al proxy (è acceso?)"
+    except socket.timeout:
+        return "ERRORE: il proxy non ha risposto entro 5 secondi"
+    except OSError as e:
+        return f"ERRORE di rete: {e}"
 
 
 def invia_stato_alla_dashboard(risposta):
@@ -84,7 +94,7 @@ def invia_stato_alla_dashboard(risposta):
         return
 
     richiesta = urllib.request.Request(
-        "http://127.0.0.1:8000/api/stato",
+        f"{DASHBOARD_URL}/api/stato",
         data=json.dumps(dati).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",
