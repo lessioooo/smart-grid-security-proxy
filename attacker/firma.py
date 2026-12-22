@@ -32,10 +32,10 @@ MAPPA_CHIAVI = {
 }
 
 # Contatore di sequenza globale, condiviso in modo sicuro tra piu' thread.
-# Parte dal timestamp attuale (non da 1) cosi' resta sempre crescente anche
+# Parte dal timestamp in millisecondi, come la console (non da 1) cosi' resta sempre crescente anche
 # se riavvii lo script senza riavviare il proxy.
 _seq_lock = threading.Lock()
-_contatore_seq = int(time.time())
+_contatore_seq = int(time.time() * 1000)
 
 
 def prossimo_seq():

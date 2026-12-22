@@ -228,7 +228,6 @@ def test_parametri_nodo_spento_nascosti(): #Un nodo aperto non mostra i valori i
     risposta = twin.esegui_comando(comando("sottostazione_nord"))  # apro il nodo
     assert "sottostazione_nord" not in risposta["parametri"]
 
-    
 #--------TEST DI LETTURA E SCADENZA---------
 
 def test_read_state_non_modifica(): #La lettura restituisce lo stato senza cambiarlo

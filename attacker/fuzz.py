@@ -1,5 +1,5 @@
 """
-FUZZ TEST - collaudo della gestione input malformati sul proxy NIDS (127.0.0.1:5000)
+FUZZ TEST - collaudo della gestione input malformati sul proxy NIDS
 
 I messaggi strutturati sono firmati correttamente con firma.py al momento
 dell'invio (generazione lazy), cosi' il timestamp resta sempre entro la
@@ -10,19 +10,20 @@ una lista o un numero) restano senza firma: non hanno una forma a cui
 applicarla.
 """
 
+import os
 import socket
 import json
 import time
 from firma import costruisci_messaggio
 
-HOST = "127.0.0.1"
-PORT = 5000
+HOST = os.getenv("PROXY_HOST", "127.0.0.1")
+PORT = int(os.getenv("PROXY_PORT", 5000))
 
 MITTENTE = "cabina_residenziale"
 TARGET_NORMALE = "cabina_residenziale"   # nodo reale
 
 
-def invia_payload(payload_bytes, timeout=3):
+def invia_payload(payload_bytes, timeout=5):
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(timeout)
     try:

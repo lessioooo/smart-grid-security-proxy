@@ -54,6 +54,34 @@ services:
     networks:
       rete_it: {}
 
+  # Strumenti: non partono con "docker compose up", si avviano su richiesta
+  console:
+    build: ./admin
+    profiles: ["strumenti"]
+    depends_on:
+      - proxy
+    env_file:
+      - ./.env
+    environment:
+      PROXY_HOST: "proxy"
+      DASHBOARD_URL: "http://dashboard:8000"
+    stdin_open: true
+    tty: true
+    networks:
+      rete_it: {}
+
+  tester:
+    build: ./attacker
+    profiles: ["strumenti"]
+    depends_on:
+      - proxy
+    env_file:
+      - ./.env
+    environment:
+      PROXY_HOST: "proxy"
+    networks:
+      rete_it: {}
+
 networks:
   rete_it:
     driver: bridge

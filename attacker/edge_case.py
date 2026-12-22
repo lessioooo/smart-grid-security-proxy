@@ -6,13 +6,14 @@ Il proxy inoltra la risposta del Twin, che e' un JSON con un campo
 accettato() ora legge davvero quel campo.
 """
 
+import os
 import socket
 import json
 import time
 from firma import costruisci_messaggio, prossimo_seq, timestamp_attuale
 
-HOST = "127.0.0.1"
-PORT = 5000
+HOST = os.getenv("PROXY_HOST", "127.0.0.1")
+PORT = int(os.getenv("PROXY_PORT", 5000))
 
 MITTENTE = "cabina_residenziale"
 NODO_DI_PROVA = "cabina_residenziale"   # nodo reale, non "nodo1"
@@ -32,7 +33,7 @@ def invia(messaggio, timeout=3):
     try:
         sock.connect((HOST, PORT))
         sock.sendall(dati)
-        risposta = sock.recv(1024)
+        risposta = sock.recv(4096)
         return risposta.decode("utf-8", errors="replace") if risposta else None
     except OSError as e:
         return f"ERRORE DI RETE: {e}"

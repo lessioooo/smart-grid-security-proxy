@@ -5,13 +5,17 @@ import hmac
 import hashlib
 import os
 import math
+import ipaddress
 from dotenv import load_dotenv 
 
 load_dotenv()
 
 
-IP_BANNATI = set()
-FIRME_MALEVOLE = [] 
+IP_BANNATI = set()      # indirizzi singoli
+RETI_BANNATE = []       # intervalli CIDR, es. 1.10.16.0/20
+# Firme sempre attive, anche quando il download delle liste riesce
+FIRME_BASE = ("DROP TABLE", "SELECT", "UNION", "1=1", "; RM -RF", "/ETC/PASSWD")
+FIRME_MALEVOLE = list(FIRME_BASE)
 ULTIMI_SEQ_VISTI = {} 
 LOCK_IP = threading.Lock()
 LOCK_SEQ = threading.Lock()
@@ -83,6 +87,9 @@ def is_pacchetto_autentico(json_data):
     if isinstance(seq, bool) or isinstance(timestamp, bool):
         return False, "Pacchetto malformato: seq o timestamp non numerici"
 
+    if isinstance(seq, float):
+        return False, "Pacchetto malformato: seq deve essere intero"
+
     try:
         timestamp_float = float(timestamp)
         seq_int = int(seq)
@@ -114,6 +121,18 @@ def is_pacchetto_autentico(json_data):
 
     return True, "Pacchetto autentico"
 
+# Potenza minima (MW) impostabile sui nodi critici (ospedale e centrale)
+MIN_POTENZA_CRITICA = 10.0
+NODI_POTENZA_CRITICA = {"ospedale", "centrale"}
+
+def is_potenza_critica_vietata(azione, target, valore):
+    """Impedisce di abbassare sotto soglia la potenza di nodi critici (ospedale, centrale)."""
+    return (
+        str(target).strip().lower() in NODI_POTENZA_CRITICA
+        and str(azione).strip().upper() == "SET_ACTIVE_POWER"
+        and valore < MIN_POTENZA_CRITICA
+    )
+
 def is_azione_bannata(azione, target):
     # Trasformo in minuscolo per evitare case-sensitivity (es. Ospedale vs ospedale)
     target_pulito = str(target).lower().strip()
@@ -126,6 +145,23 @@ def is_azione_bannata(azione, target):
             
     return False
 
+def analizza_blacklist(testo):
+    """Separa gli indirizzi singoli dagli intervalli CIDR. Le righe non valide vengono ignorate."""
+    singoli, reti = set(), []
+    for riga in testo.splitlines():
+        riga = riga.split("#")[0].strip()
+        if not riga:
+            continue
+        try:
+            rete = ipaddress.ip_network(riga, strict=False)
+        except ValueError:
+            continue
+        if rete.num_addresses == 1:
+            singoli.add(str(rete.network_address))
+        else:
+            reti.append(rete)
+    return singoli, reti
+
 def refresh_banned_ips():
     """Aggiorna la lista di IP bannati da Emerging Threats ogni 24 ore."""
     while True:
@@ -135,16 +171,15 @@ def refresh_banned_ips():
 
             # Verifica esplicita dello status code HTTP 200 prima di aggiornare il set
             if response.status_code == 200:
-                nuovi_ip = set()
-                for riga in response.text.splitlines():
-                    riga_pulita = riga.strip()
-                    if riga_pulita and not riga_pulita.startswith("#"):
-                        nuovi_ip.add(riga_pulita)
-
-                with LOCK_IP:
-                    IP_BANNATI.clear()
-                    IP_BANNATI.update(nuovi_ip)
-                print(f"[*] Lista IP bannati aggiornata. Totale IP bannati: {len(IP_BANNATI)}")
+                singoli, reti = analizza_blacklist(response.text)
+                if singoli or reti:  # una risposta vuota non deve cancellare la lista valida
+                    with LOCK_IP:
+                        IP_BANNATI.clear()
+                        IP_BANNATI.update(singoli)
+                        RETI_BANNATE[:] = reti
+                    print(f"[*] Lista IP bannati aggiornata: {len(singoli)} indirizzi, {len(reti)} intervalli")
+                else:
+                    print("[!] Feed IP bannati vuoto o non valido: mantenuta la lista precedente.")
             else:
                 print(f"[!] Errore HTTP {response.status_code} durante l'aggiornamento della lista IP bannati.")
         except Exception as e:
@@ -153,8 +188,12 @@ def refresh_banned_ips():
         time.sleep(86400)
     
 def is_ip_banned(ip): # controlla se l'IP è bannato
+    try:
+        indirizzo = ipaddress.ip_address(ip)
+    except ValueError:
+        return True  # un indirizzo illeggibile non va fatto passare
     with LOCK_IP:
-        return ip in IP_BANNATI
+        return ip in IP_BANNATI or any(indirizzo in rete for rete in RETI_BANNATE)
 
 def load_dinamic_signatures():
     """Carica le firme malevole da fonti esterne (SecLists) e le normalizza in maiuscolo."""
@@ -182,17 +221,14 @@ def load_dinamic_signatures():
         except Exception as e:
             print(f"[!] Errore durante il caricamento delle firme da {nome_file}: {e}")
 
-    FIRME_MALEVOLE.clear()
     if not firme_set:
-        print("[!] Tutte le connessioni fallite o non valide. Attivazione firme di fallback hardcodate.")
-        FIRME_MALEVOLE.extend(["DROP TABLE", "SELECT", "UNION", "1=1", "; RM -RF", "/ETC/PASSWD"])
-    else:
-        FIRME_MALEVOLE.extend(firme_set)
-        print(f"[*] Caricamento firme malevole completato. Totale firme caricate: {len(FIRME_MALEVOLE)}")
+        print("[!] Nessuna firma scaricata: restano attive solo quelle di base.")
+    FIRME_MALEVOLE[:] = sorted(firme_set.union(FIRME_BASE))
+    print(f"[*] Caricamento firme malevole completato. Totale firme caricate: {len(FIRME_MALEVOLE)}")
         
 def is_payload_malicious(valore): # controlla se il payload contiene firme malevole
     valore_str = str(valore).upper()
-    return any(firma.upper() in valore_str for firma in FIRME_MALEVOLE)
+    return any(firma in valore_str for firma in FIRME_MALEVOLE)
 
 def valida_regola_fisica(azione, valore):
     """

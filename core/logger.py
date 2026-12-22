@@ -3,7 +3,7 @@ import threading
 import os
 DB_PATH = os.getenv("NIDS_DB", "nids_log.db")  # Percorso del database SQLite
 lock = threading.Lock()
-from datetime import datetime
+from datetime import datetime, timezone
 # creazione database per il log degli ingressi dei pacchetti
 def init_db():
     cartella = os.path.dirname(DB_PATH)
@@ -29,7 +29,7 @@ def log_allarme(ip_sorgente, target, azione, motivo):
     with lock: # Assicura che solo un thread alla volta possa accedere a questa sezione 
         con = None 
         try:
-            timestamp_attuale = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            timestamp_attuale = datetime.now(timezone.utc).isoformat(timespec="seconds")
             con = sqlite3.connect(DB_PATH,timeout=5.0)
             cur = con.cursor()
             cur.execute(
