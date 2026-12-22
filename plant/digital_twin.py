@@ -4,12 +4,14 @@ import socket
 import threading
 import os
 import math
+import time
 import logging
 
 CHIUSO = "CHIUSO"
 APERTO = "APERTO"
 
 TRIP_BREAKER = "TRIP_BREAKER"
+READ_STATE = "READ_STATE"  # interrogazione di sola lettura (RS-F-PLT-12)
 AZIONI = {TRIP_BREAKER, "SET_FREQUENCY", "SET_VOLTAGE", "SET_ACTIVE_POWER"}
 LIMITI_PARAMETRI = {
     "SET_FREQUENCY": (49.5, 50.5),
@@ -104,8 +106,26 @@ class SmartGridTwin:
         # Restituisco i tre campi insieme (una tupla)
         return target, azione, valore
 
+    def telemetria(self): #Risposta di successo. Va chiamata sotto lock
+        return {
+            "status": "SUCCESS",
+            "ospedale_alimentato": self.ospedale_alimentato(),
+            "stato_nodi": self.stato_nodi(),
+            "parametri": self.parametri_nodi(),
+        }
+
     def esegui_comando(self, cmd):
         target, azione, valore = self.normalizza_proxy(cmd)
+
+        # Sola lettura: restituisce lo stato senza modificare nulla
+        if azione == READ_STATE:
+            with self.lock:
+                return self.telemetria()
+
+        # Scadenza facoltativa: istante oltre il quale il comando non va piu' eseguito
+        scade = cmd.get("scade")
+        if scade is not None and (isinstance(scade, bool) or not isinstance(scade, (int, float))):
+            return errore("CAMPO_NON_VALIDO")
 
         # Controllo i tre campi: assente -> CAMPO_MANCANTE, presente ma non stringa -> CAMPO_NON_VALIDO
         for contenuto in (target, azione, valore):
@@ -137,6 +157,8 @@ class SmartGridTwin:
 
         # Il lock garantisce che un solo thread alla volta modifichi lo stato
         with self.lock:
+            if scade is not None and time.time() > scade:
+                return errore("COMANDO_SCADUTO")
             if azione == TRIP_BREAKER:
                 # Apro o chiudo l'interruttore: è sempre permesso
                 self.grid.nodes[target]["stato"] = VALORI_BREAKER[valore]
@@ -146,13 +168,8 @@ class SmartGridTwin:
                     return errore("NODO_SCOLLEGATO")
                 # Salvo il numero come attributo del nodo (es. "SET_VOLTAGE": 20000.0)
                 self.grid.nodes[target][azione] = numero
-            return {
-                "status": "SUCCESS",
-                "ospedale_alimentato": self.ospedale_alimentato(),
-                "stato_nodi": self.stato_nodi(),
-                "parametri": self.parametri_nodi(),
-            }
-    
+            return self.telemetria()
+
     def processa_json(self, testo):
         try:
             cmd = json.loads(testo) #Decodifica la stringa json in un dizionario python

@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.11-alpine
 
 # evita buffering di Python così i print() appaiono subito nei log di Docker
 ENV PYTHONUNBUFFERED=1

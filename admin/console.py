@@ -71,7 +71,7 @@ def invia_comando(comando, host=PROXY_HOST, porta=PROXY_PORT):
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             # senza timeout la console resta bloccata se il proxy non risponde
-            s.settimeout(5.0)
+            s.settimeout(12.0)  # piu' lungo dell'attesa del plant da parte del proxy
             s.connect((host, porta))
             messaggio = json.dumps(comando) + "\n"
             s.sendall(messaggio.encode("utf-8"))
@@ -80,7 +80,7 @@ def invia_comando(comando, host=PROXY_HOST, porta=PROXY_PORT):
     except ConnectionRefusedError:
         return "ERRORE: impossibile connettersi al proxy (è acceso?)"
     except socket.timeout:
-        return "ERRORE: il proxy non ha risposto entro 5 secondi"
+        return "ERRORE: il proxy non ha risposto entro 12 secondi"
     except OSError as e:
         return f"ERRORE di rete: {e}"
 

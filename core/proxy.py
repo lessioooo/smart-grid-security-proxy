@@ -12,6 +12,7 @@ from security_engine import (
     load_dinamic_signatures,
     refresh_banned_ips,
     is_azione_bannata,
+    is_potenza_critica_vietata,
     is_pacchetto_autentico,
 )
 from topologia import (
@@ -32,12 +33,32 @@ DASHBOARD_URL = os.getenv("DASHBOARD_URL", "").strip()
 RATE_LIMIT = 1.0
 MAX_PACKET_BYTES = 4096  # dimensione massima del pacchetto JSON in byte
 CLIENT_TIMEOUT = 2.0  # timeout per la connessione verso il plant in secondi
+PLANT_TIMEOUT = 5.0  # attesa massima della risposta del plant in secondi
+DURATA_COMANDO = 4.0  # dopo questo tempo il plant rifiuta il comando: deve restare < PLANT_TIMEOUT
+CODA_CONNESSIONI = 512
+MAX_IP_TRACKER = 10000
+AZIONI_CONOSCIUTE = {
+    "TRIP_BREAKER", "SET_FREQUENCY", "SET_VOLTAGE", "SET_ACTIVE_POWER",
+    "SHUTDOWN", "OFF", "DISCONNECT", "HALT",
+}
 LOCK_IP_TRACKER = threading.Lock()
 IP_TRACKER = {}
 
 # copia locale dello stato degli interruttori, aggiornata dalle risposte del plant
 STATO_NODI = {n: CHIUSO for n in NODI}
-LOCK_TOPOLOGIA = threading.Lock()  # protegge "controllo + inoltro + aggiornamento"
+LOCK_TOPOLOGIA = threading.Lock()  # protegge "rilettura + controllo + inoltro"
+LOCK_INCERTO = threading.Lock()  # protegge letture/scritture concorrenti su INCERTO_FINO
+# fino a questo istante un comando senza risposta potrebbe ancora essere eseguito dal plant
+INCERTO_FINO = time.time() + DURATA_COMANDO
+
+
+def rifiuta(client_socket, codice, messaggio):
+    # risposta di blocco in JSON, come richiesto da VP-02
+    risposta = {"status": "ERROR", "codice_errore": codice, "messaggio": messaggio}
+    try:
+        client_socket.sendall((json.dumps(risposta) + "\n").encode("utf-8"))
+    except OSError:
+        pass
 
 
 def notifica_dashboard(risp, tentativi=1):
@@ -63,7 +84,7 @@ def inoltra_al_plant(dati_ridotti):
     # apre la connessione verso il plant, invia il comando e restituisce i byte di risposta.
     dati_per_plant = (json.dumps(dati_ridotti) + "\n").encode('utf-8')
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.settimeout(5.0)
+        s.settimeout(PLANT_TIMEOUT)
         s.connect((PLANT_HOST, PLANT_PORT))
         s.sendall(dati_per_plant)
         risposta = b""
@@ -101,16 +122,48 @@ def isolerebbe_ospedale(target, valore):
     return not ospedale_alimentato(simulato)
 
 
-def sincronizza_stato():
-    # all'avvio legge lo stato reale del plant. Usa una chiusura della centrale (nessun effetto se già chiusa).
+def rileggi_stato():
+    # legge lo stato reale dal plant. Restituisce None se non è certo. Va chiamata sotto LOCK_TOPOLOGIA.
+    with LOCK_INCERTO:
+        incerto_fino = INCERTO_FINO
+    if time.time() <= incerto_fino:
+        return None
     try:
-        with LOCK_TOPOLOGIA:
-            risposta = inoltra_al_plant({"target": "centrale", "azione": "TRIP_BREAKER", "valore": 0})
-            risp = aggiorna_stato_da_risposta(risposta)
-        print("[*] Stato degli interruttori sincronizzato con il plant.")
+        risp = aggiorna_stato_da_risposta(inoltra_al_plant({"azione": "READ_STATE"}))
+    except OSError:
+        return None
+    if not risp or risp.get("status") != "SUCCESS":
+        return None
+    return risp
+
+
+def inoltra_comando(dati_ridotti):
+    # inoltra un comando con scadenza; se la risposta non arriva, lo stato resta incerto fino alla scadenza
+    global INCERTO_FINO
+    scade = time.time() + DURATA_COMANDO
+    try:
+        risposta = inoltra_al_plant({**dati_ridotti, "scade": scade})
+        if not risposta:
+            raise ConnectionError("il plant ha chiuso la connessione senza rispondere")
+        return risposta
+    except OSError:
+        with LOCK_INCERTO:
+            INCERTO_FINO = max(INCERTO_FINO, scade)
+        raise
+
+
+def sincronizza_stato():
+    # all'avvio legge lo stato per la dashboard. Se fallisce, le aperture restano bloccate finché non riesce.
+    with LOCK_INCERTO:
+        attesa = max(0.0, INCERTO_FINO - time.time()) + 0.1
+    time.sleep(attesa)
+    with LOCK_TOPOLOGIA:
+        risp = rileggi_stato()
+    if risp:
+        print("[*] Stato degli interruttori letto dal plant.")
         notifica_dashboard(risp, tentativi=5)
-    except Exception as e:
-        print(f"[!] Sincronizzazione stato fallita ({e}): si assume tutto CHIUSO.")
+    else:
+        print("[!] Plant non raggiungibile: aperture bloccate finché lo stato non viene letto.")
 
 
 def messaggio_completo(dati):
@@ -148,7 +201,11 @@ def connection_handler(client_socket, address):
     print(f"[*] Connessione stabilita con {ip_source}")
 
     try:
-        dati_grezzi, troppo_grande = ricevi_messaggio(client_socket)
+        try:
+            dati_grezzi, troppo_grande = ricevi_messaggio(client_socket)
+        except OSError as e:
+            print(f"[!] Connessione interrotta dal client {ip_source}: {e}")
+            return
 
         if not dati_grezzi:
             return
@@ -156,11 +213,22 @@ def connection_handler(client_socket, address):
         if troppo_grande:
             print(f"[!] Pacchetto troppo grande ricevuto da {ip_source}. Ignorato.")
             log_allarme(ip_source, "N/A", "N/A", "Pacchetto troppo grande (> 4096 byte)")
-            client_socket.sendall("[!] ERRORE: PACCHETTO_TROPPO_GRANDE".encode("utf-8"))
+            rifiuta(client_socket, "PACCHETTO_TROPPO_GRANDE", "Pacchetto oltre 4096 byte.")
+            return
+
+        # Serie di stateful inspection per controllare se il pacchetto ricevuto è malevolo o meno
+        if is_ip_banned(ip_source):
+            print(f"[!] Connessione da IP bannato: {ip_source}. Connessione terminata.")
+            log_allarme(ip_source, "N/A", "N/A", "IP bannato")
+            rifiuta(client_socket, "IP_BANNATO", f"Connessione da IP bannato: {ip_source}.")
             return
 
         tempo_attuale = time.time()
         with LOCK_IP_TRACKER:
+            if len(IP_TRACKER) > MAX_IP_TRACKER:
+                soglia = tempo_attuale - (RATE_LIMIT * 2)
+                for ip_vecchio in [ip for ip, ts in IP_TRACKER.items() if ts < soglia]:
+                    del IP_TRACKER[ip_vecchio]
             ultimo_accesso = IP_TRACKER.get(ip_source, 0)  # Prende l'ultimo accesso, o 0 se è la prima volta
             IP_TRACKER[ip_source] = tempo_attuale
 
@@ -168,14 +236,7 @@ def connection_handler(client_socket, address):
         if tempo_attuale - ultimo_accesso < RATE_LIMIT:
             print(f"[!] Connessione da {ip_source} rifiutata per rate limiting.")
             log_allarme(ip_source, "N/A", "N/A", "Rate limiting")
-            client_socket.sendall("[!] Connessione rifiutata per rate limiting.".encode('utf-8'))
-            return
-
-        # Serie di stateful inspection per controllare se il pacchetto ricevuto è malevolo o meno
-        if is_ip_banned(ip_source):
-            print(f"[!] Connessione da IP bannato: {ip_source}. Connessione terminata.")
-            log_allarme(ip_source, "N/A", "N/A", "IP bannato")
-            client_socket.sendall(f"[!] Connessione da IP bannato: {ip_source}. Connessione terminata.".encode('utf-8'))
+            rifiuta(client_socket, "RATE_LIMIT", "Connessione rifiutata per rate limiting.")
             return
 
         data = dati_grezzi.decode('utf-8')
@@ -185,7 +246,7 @@ def connection_handler(client_socket, address):
         if not isinstance(json_data, dict):
             print(f"[!] Pacchetto JSON non valido ricevuto da {ip_source}. Ignorato.")
             log_allarme(ip_source, "N/A", "N/A", "Pacchetto JSON non valido")
-            client_socket.sendall("[!] ERRORE: PACCHETTO_JSON_NON_VALIDO".encode('utf-8'))
+            rifiuta(client_socket, "PACCHETTO_JSON_NON_VALIDO", "Il pacchetto non è un oggetto JSON.")
             return
 
         esito_hmac, messaggio_errore_hmac = is_pacchetto_autentico(json_data)
@@ -194,7 +255,7 @@ def connection_handler(client_socket, address):
             azione_log = str(json_data.get("azione", "N/A"))[:50]
             print(f"[!] Blocco Crittografico da {ip_source}: {messaggio_errore_hmac}")
             log_allarme(ip_source, target_log, azione_log, f"Fallimento HMAC: {messaggio_errore_hmac}")
-            client_socket.sendall(f"[!] Connessione terminata: {messaggio_errore_hmac}".encode('utf-8'))
+            rifiuta(client_socket, "NON_AUTENTICO", messaggio_errore_hmac)
             return
 
         # Estraggo i campi dal JSON ricevuto e verifico che siano presenti e del tipo corretto
@@ -206,13 +267,13 @@ def connection_handler(client_socket, address):
         if azione_raw is None or target_raw is None or valore_raw is None:
             print(f"[!] Campi obbligatori mancanti da {ip_source}. Ignorato.")
             log_allarme(ip_source, str(target_raw)[:50], str(azione_raw)[:50], "Campi obbligatori mancanti")
-            client_socket.sendall("[!] ERRORE: CAMPO_MANCANTE".encode('utf-8'))
+            rifiuta(client_socket, "CAMPO_MANCANTE", "Campi obbligatori mancanti.")
             return
 
         if not isinstance(mittente_raw, str) or not isinstance(target_raw, str) or not isinstance(azione_raw, str):
             print(f"[!] Tipo di campo non valido ricevuto da {ip_source}. Ignorato.")
             log_allarme(ip_source, str(target_raw)[:50], str(azione_raw)[:50], "Tipo campo non valido")
-            client_socket.sendall("[!] ERRORE: TIPO_CAMPO_NON_VALIDO".encode('utf-8'))
+            rifiuta(client_socket, "TIPO_CAMPO_NON_VALIDO", "Tipo di campo non valido.")
             return
 
         mittente = mittente_raw.strip().upper()
@@ -222,20 +283,24 @@ def connection_handler(client_socket, address):
         if len(mittente) > 50 or len(target) > 50 or len(azione) > 50:
             print(f"[!] Pacchetto con mittente, target o azione troppo lungo ricevuto da {ip_source}. Ignorato.")
             log_allarme(ip_source, target[:50], azione[:50], "Pacchetto con mittente, target o azione troppo lungo")
-            client_socket.sendall("[!] ERRORE: MITTENTE_O_TARGET_TROPPO_LUNGO".encode('utf-8'))
+            rifiuta(client_socket, "CAMPO_TROPPO_LUNGO", "Mittente, target o azione troppo lungo.")
             return
 
         # Controllo firme malevole prima del cast numerico, così intercetta SQLi/CMD/LFI
-        if is_payload_malicious(valore_raw):
+        if (
+            is_payload_malicious(valore_raw)
+            or (target.lower() not in NODI and is_payload_malicious(target_raw))
+            or (azione not in AZIONI_CONOSCIUTE and is_payload_malicious(azione_raw))
+        ):
             print(f"[!] Payload malevolo rilevato da {ip_source}. Connessione terminata.")
             log_allarme(ip_source, target, azione, "Payload malevolo")
-            client_socket.sendall(f"[!] Payload malevolo rilevato da {ip_source}. Connessione terminata.".encode('utf-8'))
+            rifiuta(client_socket, "PAYLOAD_MALEVOLO", "Payload malevolo rilevato.")
             return
 
         if isinstance(valore_raw, bool):
             print(f"[!] Valore booleano ricevuto da {ip_source}. Ignorato.")
             log_allarme(ip_source, target, "Fuzzing Type", "Il parametro valore non può essere booleano")
-            client_socket.sendall("[!] ERRORE: VALORE_NON_NUMERICO".encode('utf-8'))
+            rifiuta(client_socket, "VALORE_NON_NUMERICO", "Il valore non è un numero valido.")
             return
 
         try:
@@ -243,26 +308,32 @@ def connection_handler(client_socket, address):
         except (ValueError, TypeError):
             print(f"[!] Valore non numerico ricevuto da {ip_source}. Ignorato.")
             log_allarme(ip_source, target, "Fuzzing Type", "Il parametro valore non è un numero")
-            client_socket.sendall("[!] ERRORE: VALORE_NON_NUMERICO".encode('utf-8'))
+            rifiuta(client_socket, "VALORE_NON_NUMERICO", "Il valore non è un numero valido.")
             return
 
         if not math.isfinite(valore):
             print(f"[!] Valore non finito (nan/inf) ricevuto da {ip_source}. Ignorato.")
             log_allarme(ip_source, target, "Fuzzing Type", "Il parametro valore non è finito")
-            client_socket.sendall("[!] ERRORE: VALORE_NON_NUMERICO".encode('utf-8'))
+            rifiuta(client_socket, "VALORE_NON_NUMERICO", "Il valore non è un numero valido.")
             return
 
         # Blacklist topologica prima dei limiti fisici per classificare correttamente azioni vietate (es. SHUTDOWN, OFF)
         if is_azione_bannata(azione, target):
             print(f"[!] Tentativo di azione bannata (Azione: {azione}, Target: {target}).")
             log_allarme(ip_source, target, azione, "Azione bannata")
-            client_socket.sendall(f"[!] Tentativo di azione bannata (Azione: {azione}, Target: {target}).".encode('utf-8'))
+            rifiuta(client_socket, "AZIONE_BANNATA", f"Azione {azione} vietata su {target}.")
             return
 
         if not valida_regola_fisica(azione, valore):
             print(f"[!] BLOCCO ANOMALIA: Violazione limiti fisici (Azione: {azione}, Valore: {valore}).")
             log_allarme(ip_source, target, azione, "Violazione limiti fisici")
-            client_socket.sendall(f"[!] BLOCCO ANOMALIA: Violazione limiti fisici (Azione: {azione}, Valore: {valore}).".encode('utf-8'))
+            rifiuta(client_socket, "LIMITI_FISICI", f"Violazione limiti fisici ({azione}={valore}).")
+            return
+
+        if is_potenza_critica_vietata(azione, target, valore):
+            print(f"[!] BLOCCO SAFETY: potenza di {target} sotto il minimo consentito (Valore: {valore}).")
+            log_allarme(ip_source, target, azione, f"Potenza nodo critico sotto il minimo ({valore} MW)")
+            rifiuta(client_socket, "POTENZA_CRITICA", f"Potenza di {target} sotto il minimo consentito.")
             return
 
         dati_ridotti = {
@@ -272,52 +343,65 @@ def connection_handler(client_socket, address):
         }
         target_nodo = target.lower()
 
-        if azione == "TRIP_BREAKER":
-            # nessun altro trip può inserirsi tra simulazione e inoltro
-            with LOCK_TOPOLOGIA:
-                if isolerebbe_ospedale(target_nodo, valore):
-                    print(f"[!] BLOCCO N-1: il comando su {target} isolerebbe l'ospedale.")
-                    log_allarme(ip_source, target, azione, "Isolamento ospedale negato (violazione N-1)")
-                    client_socket.sendall(
-                        f"[!] BLOCCO SAFETY: il comando su {target} isolerebbe l'ospedale.".encode('utf-8')
-                    )
-                    return
+        try:
+            if azione == "TRIP_BREAKER":
+                # nessun altro trip può inserirsi tra simulazione e inoltro
+                with LOCK_TOPOLOGIA:
+                    # prima di ogni apertura si legge lo stato vero: se non è certo, si blocca
+                    if valore == 1.0 and rileggi_stato() is None:
+                        print(f"[!] BLOCCO SAFETY: stato del plant sconosciuto, apertura di {target} negata.")
+                        log_allarme(ip_source, target, azione, "Apertura negata: stato del plant sconosciuto")
+                        rifiuta(client_socket, "STATO_PLANT_SCONOSCIUTO",
+                                f"Stato del plant sconosciuto: apertura di {target} negata.")
+                        return
+                    if isolerebbe_ospedale(target_nodo, valore):
+                        print(f"[!] BLOCCO N-1: il comando su {target} isolerebbe l'ospedale.")
+                        log_allarme(ip_source, target, azione, "Isolamento ospedale negato (violazione N-1)")
+                        rifiuta(client_socket, "ISOLAMENTO_OSPEDALE", f"Il comando su {target} isolerebbe l'ospedale.")
+                        return
+                    print(f"[+] Pacchetto da {mittente} sicuro. Aperta connessione verso il plant.")
+                    risposta_simulatore = inoltra_comando(dati_ridotti)
+                    risp = aggiorna_stato_da_risposta(risposta_simulatore)
+                # se nonostante tutto l'ospedale è spento, allarme critico
+                if risp and risp.get("status") == "SUCCESS" and risp.get("ospedale_alimentato") is False:
+                    log_allarme(ip_source, target, azione, "CRITICO: ospedale non alimentato dopo il comando")
+                notifica_dashboard(risp)
+            else:
                 print(f"[+] Pacchetto da {mittente} sicuro. Aperta connessione verso il plant.")
-                risposta_simulatore = inoltra_al_plant(dati_ridotti)
-                risp = aggiorna_stato_da_risposta(risposta_simulatore)
-            # se nonostante tutto l'ospedale è spento, allarme critico
-            if risp and risp.get("status") == "SUCCESS" and risp.get("ospedale_alimentato") is False:
-                log_allarme(ip_source, target, azione, "CRITICO: ospedale non alimentato dopo il comando")
-            notifica_dashboard(risp)
-        else:
-            print(f"[+] Pacchetto da {mittente} sicuro. Aperta connessione verso il plant.")
-            risposta_simulatore = inoltra_al_plant(dati_ridotti)
-            try:
-                risp = json.loads(risposta_simulatore.decode('utf-8'))
-                if isinstance(risp, dict) and risp.get("status") == "SUCCESS":
-                    notifica_dashboard(risp)
-            except (ValueError, UnicodeDecodeError):
-                pass
+                risposta_simulatore = inoltra_comando(dati_ridotti)
+                risp = None
+                try:
+                    risp = json.loads(risposta_simulatore.decode('utf-8'))
+                    if isinstance(risp, dict) and risp.get("status") == "SUCCESS":
+                        notifica_dashboard(risp)
+                except (ValueError, UnicodeDecodeError):
+                    pass
+        except OSError as e:
+            print(f"[!] Plant non raggiungibile ({e}).")
+            log_allarme(ip_source, target, azione, f"Plant non raggiungibile: {e}")
+            rifiuta(client_socket, "PLANT_NON_RAGGIUNGIBILE", "Il plant non ha risposto: esito del comando sconosciuto.")
+            return
+
+        # anche un comando rifiutato dal plant va nel registro (es. nodo inesistente)
+        if isinstance(risp, dict) and risp.get("status") == "ERROR":
+            log_allarme(ip_source, target, azione, f"Rifiutato dal plant: {risp.get('codice_errore', 'N/A')}")
 
         # Rimando la risposta indietro al mittente che ha iniziato la comunicazione
-        client_socket.sendall(risposta_simulatore)
-        print(f"[+] Risposta del plant recapitata a {mittente}.")
+        try:
+            client_socket.sendall(risposta_simulatore)
+            print(f"[+] Risposta del plant recapitata a {mittente}.")
+        except OSError as e:
+            print(f"[!] Impossibile recapitare la risposta a {ip_source} (client disconnesso): {e}")
 
     except UnicodeDecodeError:
         print(f"[!] Byte non UTF-8 ricevuti da {ip_source}. Ignorato.")
         log_allarme(ip_source, "N/A", "N/A", "Encoding UTF-8 non valido")
-        try:
-            client_socket.sendall("[!] ERRORE: ENCODING_NON_VALIDO".encode('utf-8'))
-        except OSError:
-            pass
+        rifiuta(client_socket, "ENCODING_NON_VALIDO", "Il pacchetto non è UTF-8.")
 
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         print(f"[!] Pacchetto non JSON ricevuto da {ip_source}. Ignorato.")
         log_allarme(ip_source, "N/A", "N/A", "Pacchetto non JSON")
-        try:
-            client_socket.sendall("[!] ERRORE: PACCHETTO_NON_JSON".encode('utf-8'))
-        except OSError:
-            pass
+        rifiuta(client_socket, "PACCHETTO_NON_JSON", "Il pacchetto non è JSON.")
 
     except Exception as e:
         print(f"[!] Errore durante la gestione della connessione da {ip_source}: {e}")
@@ -334,7 +418,7 @@ def start_nids():
 
     try:
         server_socket.bind((HOST, PORT))
-        server_socket.listen(5)
+        server_socket.listen(CODA_CONNESSIONI)
         print(f"[*] NIDS listening on {HOST}:{PORT}")
 
         while True:

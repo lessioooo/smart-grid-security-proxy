@@ -146,7 +146,7 @@
       <div class="parametri">
         <h3>Parametri elettrici impostati</h3>
         <table>
-          <thead><tr><th>Nodo</th><th>Frequenza (Hz)</th><th>Tensione (V)</th><th>Potenza (kW)</th></tr></thead>
+          <thead><tr><th>Nodo</th><th>Frequenza (Hz)</th><th>Tensione (V)</th><th>Potenza (MW)</th></tr></thead>
           <tbody id="parametri"></tbody>
         </table>
       </div>
@@ -322,10 +322,18 @@
     }
   }
 
+  function formattaOrario(ts) {
+    const d = new Date(ts);
+    return Number.isNaN(d.getTime()) ? String(ts) : d.toLocaleString("it-IT");
+  }
+
   function classeBadge(motivo) {
     const m = String(motivo).toLowerCase();
     if (m.includes("bannat") || m.includes("fisic") || m.includes("malevol")
-        || m.includes("ospedale") || m.includes("n-1") || m.includes("critico")) return "rosso";
+        || m.includes("ospedale") || m.includes("n-1") || m.includes("critico")
+        || m.includes("potenza") || m.includes("sconosciuto")
+        || m.includes("rifiutato dal plant") || m.includes("non raggiungibile")
+        || m.includes("errore di rete")) return "rosso";
     if (m.includes("rate")) return "giallo";
     if (m.includes("hmac") || m.includes("firma")) return "viola";
     return "grigio";
@@ -359,7 +367,8 @@
       if (nuovi.has(a.id)) riga.className = "nuovo";
       for (const campo of ["id", "timestamp", "ip_sorgente", "target", "azione"]) {
         const cella = document.createElement("td");
-        cella.textContent = a[campo];
+        // gli allarmi sono in UTC: qui si mostrano nell'ora locale di chi guarda
+        cella.textContent = campo === "timestamp" ? formattaOrario(a[campo]) : a[campo];
         riga.appendChild(cella);
       }
       const cm = document.createElement("td");
@@ -372,7 +381,11 @@
     }
   }
 
+  let inCorso = false;
+
   async function aggiorna() {
+    if (inCorso) return;
+    inCorso = true;
     const pill = document.getElementById("connessione");
     try {
       const [rs, ra] = await Promise.all([fetch("/api/stato"), fetch("/api/allarmi")]);
@@ -385,12 +398,14 @@
     } catch (errore) {
       pill.className = "pill off";
       pill.textContent = "Server non raggiungibile";
+    } finally {
+      inCorso = false;
     }
   }
 
   disegnaRete();
   aggiorna();
-  setInterval(aggiorna, 3000);
+  setInterval(aggiorna, 500);
 </script>
 </body>
 </html>
