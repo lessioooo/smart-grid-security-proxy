@@ -227,3 +227,20 @@ def test_parametri_nodo_spento_nascosti(): #Un nodo aperto non mostra i valori i
     twin.esegui_comando(comando("sottostazione_nord", "SET_VOLTAGE", 20000))
     risposta = twin.esegui_comando(comando("sottostazione_nord"))  # apro il nodo
     assert "sottostazione_nord" not in risposta["parametri"]
+
+    
+#--------TEST DI LETTURA E SCADENZA---------
+
+def test_read_state_non_modifica(): #La lettura restituisce lo stato senza cambiarlo
+    twin = SmartGridTwin()
+    twin.esegui_comando(comando("sottostazione_nord"))
+    prima = twin.stato_nodi()
+    risposta = twin.esegui_comando({"azione": "READ_STATE"})
+    assert risposta["status"] == "SUCCESS"
+    assert risposta["stato_nodi"] == prima == twin.stato_nodi()
+
+def test_comando_scaduto(): #Un comando arrivato in ritardo non viene eseguito
+    twin = SmartGridTwin()
+    risposta = twin.esegui_comando({**comando("sottostazione_nord"), "scade": 1.0})
+    assert risposta["codice_errore"] == "COMANDO_SCADUTO"
+    assert twin.stato_nodi()["sottostazione_nord"] == "CHIUSO"
